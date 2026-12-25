@@ -68,6 +68,9 @@ void *memcpy(void *d, const void *s, uz n) { u8 *a = d; const u8 *b = s; if (n <
 #if defined(__x86_64__)
   if (n >= 1024) { __asm__ volatile("rep movsb" : "+D"(a), "+S"(b), "+c"(n) :: "memory"); return d; }
 #endif
+#ifndef SMALL
+  if (n >= 64) { typedef u8 v32 __attribute__((vector_size(32), aligned(1))); v32 x = *(const v32 *)(b + n - 32), y = *(const v32 *)(b + n - 64); u8 *e = a + n - 64; do { v32 p = *(const v32 *)b, q = *(const v32 *)(b + 32); *(v32 *)a = p; *(v32 *)(a + 32) = q; a += 64; b += 64; } while (a < e); *(v32 *)e = y; *(v32 *)(e + 32) = x; return d; }
+#endif
   v16 last = *(const v16 *)(b + n - 16); u8 *e = a + n - 16; do { *(v16 *)a = *(const v16 *)b; a += 16; b += 16; } while (a < e); *(v16 *)e = last; return d; }
 void *memset(void *d, int c, uz n) { u8 *a = d; if (n < 16) { while (n--) *a++ = c; return d; }
 #if defined(__x86_64__)
@@ -184,7 +187,7 @@ NI void rt_cend(void) { u64 rn = rsn - rsb, hm = rn < 2 ? 1 : (2ULL << (64 - __b
   rsn = kept;
   while (wn) { wn--; Rem r = wl[wn]; gobj(((u64)r.o << 3) + gdelta, r.t); }
   u64 k = plb; for (u64 i = plb; i < pln; i++) { u64 a = (u64)pl[i].o << 3; if (YOUNG(a)) { u64 j = (a - rt_rm) >> 3; if (gmark[j >> 6] >> (j & 63) & 1) { pl[k++] = (Own){*(u32 *)a, pl[i].b}; } else { u32 *h = (u32 *)a; if (h[0] == pl[i].b) pfree((u64)h[0] << 3, (u64)h[2] * h[3]); } } else pl[k++] = pl[i]; } pln = k;
-  u64 n = gto - rt_rm; memmove((u8 *)rt_rm, (u8 *)rt_rm + gdelta, n); if (gto + gdelta > hw) hw = gto + gdelta; hp = gto; rthr = (n > (gtop - rt_rm) / 4 * 3 ? 6 : 3) * n + gscan + NUR;                 /* nearly everything survived: a growing structure, look again later */
+  u64 n = gto - rt_rm; memmove((u8 *)rt_rm, (u8 *)rt_rm + gdelta, n); if (gto + gdelta > hw) hw = gto + gdelta; hp = gto; rthr = 3 * n + gscan + NUR; if (n > (gtop - rt_rm) / 4 * 3) rthr += n < 4 << 20 ? 9 * n : 36 << 20;     /* nearly everything survived: a growing structure, look again later, but waste at most 36 MB on that guess */
   for (int i = 0; i < 4; i++) if (ap[i].lim > rt_rm) ap[i].end = 0;                                      /* reserves inside the region are gone, older ones stay */
  
   if (rsn > rsb) { rt_rm = hp; if (rt_pin1 < pinacc) pinacc = rt_pin1; rt_pin1 = ~0ULL; rsb = rsn; plb = pln; if (rdepth == 1) { rt_r0 = hp; rsn = rsb = 0; pln = plb = 0; } } }          /* survivors of the outermost region are permanent from now on */

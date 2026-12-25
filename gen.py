@@ -241,7 +241,7 @@ class Gen:
     def addr(s, h, off=0): a = s.op(f'shl nuw nsw i64 {s.op(f"zext i32 {h} to i64")}, 3'); p = s.op(f'getelementptr i8, ptr @H, i64 {a}'); return s.op(f'getelementptr i8, ptr {p}, i64 {off}') if off else p
     # Views: a list whose alias class (type cell) never changes its length keeps address, length and width as plain values next to every
     # variable holding it.  They are read together with the variable, written with it, and refreshed when a collection moved the object.
-    def stable(s, c): c = F(c); return not s.o.small and (c.k == 'X' or c.k == 'L' and id(c) not in s.mut)
+    def stable(s, c, p=None): c = F(c); return not s.o.small and (c.k == 'X' or c.k == 'L' and id(c) not in s.mut) and not (p and s.priv and (id(s.i), p[3:] if p[:3] == '%v.' else p) in s.priv)
     def fields(s, c): return (0, 1, 3) if F(c).k == 'X' else (0, 1)
     def look(s, r, c):
         """header fields of a list value; nil reads as an empty list"""
@@ -253,19 +253,68 @@ class Gen:
         if p[0] == '@': s.gviews.add(q); return q
         return s.slot('i32', q)
     def keepview(s, p, r, c):
-        if s.stable(c):
+        if s.stable(c, p):
             for f, x in s.look(r, c).items(): s.e(f'store i32 {x}, ptr {s.vslot(p, f)}{s.tag("global") if p[0] == "@" else ""}')
     def mutations(s, insts):
         """alias classes of lists that anything in the program lengthens or shortens"""
-        s.mut = set(); s.gviews = set(); s.viewof = {}
+        s.mut = set(); s.gviews = set(); s.viewof = {}; s.priv = set()
         def note(i, q):
             c = i.ty.get(id(q)) or (i if '.' in q.a[0] or i is s.inf.main or q.a[0] in i.f['locals'] else s.inf.main).vars.get(q.a[0]) if q.k == 'var' else i.ty.get(id(q))
+            if q.k == 'var' and q.a[0] in private: s.priv.add((id(i), q.a[0])); return
             if c is not None: s.mut.add(id(F(c)))
         for i in insts:
+            private = s.privates(i)
             for n in walk(i.f['body']):
                 if n.k == 'aug': note(i, n.a[0])
                 elif n.k == 'call' and id(n) not in i.calls and n.a[0] in ('push', 'pop', 'insert', 'resize', 'clear'): note(i, n.a[1][0])
                 elif n.k == 'comp' and n.rec: note(i, n)
+    def privates(s, i):
+        """local variables that only ever hold lists created right there, and whose last change comes before the list is handed on:
+        changing such a list cannot change the list of any other variable"""
+        ok, bad = set(), set(i.f['ps']) | {n for n in s.inf.shared if '.' not in n}; new = ('lit', 'comp', 'typed', 'slice', 'mlit'); mut, esc, clock = {}, {}, [0]
+        def fresh(e): return e.k in new or e.k == 'bin' and e.a[0] in ('+', '*') and F(i.ty.get(id(e))).k == 'L' or e.k == 'call' and id(e) not in i.calls and e.a[0] in ('copy', 'split', 'keys', 'vals', 'rev')
+        def event(d, v, loops): clock[0] += 1; d.setdefault(v, []).append((clock[0], loops))
+        def see(e, free, L):
+            """free: the occurrence of a variable in this place does not create another reference.  L: enclosing loops, outermost first"""
+            if isinstance(e, (list, tuple)):
+                for x in e: see(x, free, L)
+                return
+            if not isinstance(e, N): return
+            k, a = e.k, e.a
+            if k == 'var':
+                if not free: event(esc, a[0], L)
+            elif k == 'set':
+                see(a[1], False, L)
+                for t in a[0]:
+                    if t.k == 'var':
+                        if len(a[0]) == len(a[1]) and fresh(a[1][a[0].index(t)]): ok.add(t.a[0])
+                        else: bad.add(t.a[0])
+                    elif t.k == 'tup': bad.update(q.a[0] for q in t.a[0] if q.k == 'var'); see([q for q in t.a[0] if q.k != 'var'], False, L)
+                    else: see(t, False, L)
+            elif k == 'aug':
+                see(a[2], a[1] == 'extend', L); see(a[0], True, L)
+                if a[0].k == 'var': event(mut, a[0].a[0], L)
+            elif k == 'idx': see(a[0], True, L); see(a[1], False, L)
+            elif k in ('slice', 'dim'): see(a[0], True, L); see(a[1:], False, L)
+            elif k == 'each': bad.update(a[0]); see(a[1], True, L)
+            elif k == 'rng': bad.add(a[0]); see(a[1:], False, L)
+            elif k == 'redarr': see(a[1], True, L)
+            elif k == 'return': see(a[0], a[0] is not None and a[0].k == 'var', L)
+            elif k in ('for', 'while', 'comp', 'red'): see(a, False, L+(e,))
+            elif k == 'call' and id(e) not in i.calls and a[0] in ('len', 'push', 'pop', 'insert', 'resize', 'clear', 'swap', 'join', 'copy', 'rev', 'sort', 'bytes') and a[1]:
+                see(a[1][1:], False, L); see(a[1][0], True, L)
+                if a[1][0].k == 'var' and a[0] in ('push', 'pop', 'insert', 'resize', 'clear'): event(mut, a[1][0].a[0], L)
+            else: see(a, False, L)
+        see(i.f['body'], False, ())
+        def late(v):
+            """may a change follow a hand-over?"""
+            for t1, l1 in mut.get(v, ()):
+                for t2, l2 in esc.get(v, ()):
+                    if t2 < t1: return True
+                    both = [x for x in l1 if any(x is y for y in l2)]                # in a common loop the hand-over of one round precedes the change of the next, unless the list is new in every round
+                    if both and not (both[-1].k == 'for' and s.born(v, both[-1].a[1])): return True
+            return False
+        return {v for v in ok-bad if not late(v)}
     def hdr(s, h, f):
         v = s.viewof.get(h)
         if v and f in v: return v[f]
@@ -526,7 +575,7 @@ class Gen:
         for p, c in zip(ps, cs): s.e(f'store {s.lt(c)} {s.move(s.op(f"load {s.lt(c)}, ptr {p}"), c)}, ptr {p}')
         r = s.move(ret.r, ret.t) if ret is not None else None; s.call('void', 'rt_cend')
         for p, c in zip(ps, cs):
-            if s.stable(c): s.keepview(p, s.op(f'load i32, ptr {p}'), c)
+            if s.stable(c, p): s.keepview(p, s.op(f'load i32, ptr {p}'), c)
         return r
     def move(s, r, c):
         c = F(c)
@@ -616,7 +665,7 @@ class Gen:
         if k in s.const: return ci(s.const[k])
         if k in s.cstr: return V('S', s.lit(s.cstr[k]), C('S'), s.cstr[k])
         c = s.vcell(n); p = s.varp(n); g = s.tag("global") if p[0] == "@" else ""; v = s.val(s.op(f'load {s.lt(c)}, ptr {p}{g}'), c)
-        if v.k == 'h' and s.stable(c): s.viewof[v.r] = {f: s.op(f'load i32, ptr {s.vslot(p, f)}{g}') for f in s.fields(c)}
+        if v.k == 'h' and s.stable(c, n): s.viewof[v.r] = {f: s.op(f'load i32, ptr {s.vslot(p, f)}{g}') for f in s.fields(c)}
         return v
     def assign(s, t, v, st):
         if t.k == 'var': return s.setvar(t.a[0], v)
