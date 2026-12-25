@@ -7,6 +7,7 @@
   options: --small  optimise for size   --cpu NAME (default native)   --target TRIPLE   --ir FILE
 """
 import sys, os, subprocess, tempfile, re, struct
+CC = os.environ.get('MOTE_CC', 'clang')
 HERE = os.path.dirname(os.path.realpath(__file__)); sys.path.insert(0, HERE); sys.dont_write_bytecode = True
 from parse import parse, Err
 from infer import Infer
@@ -18,7 +19,7 @@ _cache = {}
 def target(cpu, triple):
     if triple and cpu == 'native': cpu = 'x86-64' if triple.startswith('x86') else 'rv64gc' if triple.startswith('riscv64') else 'generic'
     if (cpu, triple) in _cache: return _cache[cpu, triple]
-    o = Opt(); a = ['clang', '--target='+triple] if triple else ['clang']; x86 = not triple or triple.startswith('x86')
+    o = Opt(); a = [CC, '--target='+triple] if triple else [CC]; x86 = not triple or triple.startswith('x86')
     o.mflag = [f'-march={cpu}'] if x86 or triple.startswith('riscv') else [f'-mcpu={cpu}'] if cpu != 'native' else []
     ll = subprocess.run(a+o.mflag+['-O1', '-S', '-emit-llvm', '-x', 'c', '-', '-o', '-'], input='int f(void){return 1;}', capture_output=True, text=True)
     if ll.returncode: raise Err(ll.stderr)
@@ -34,9 +35,9 @@ def build(src, out, cpu='native', triple=None, small=False, irout=None, path='.'
     o = target(cpu, triple); o.small, o.check = small, False; g = compile_ir(src, o, path); ir = g.run()
     if irout: open(irout, 'w').write(ir)
     with tempfile.TemporaryDirectory() as d:
-        open(d+'/p.ll', 'w').write(ir); lvl = '-Oz' if small else '-O3'; base = ['clang']+o.cflags+['-flto', '-ffreestanding', '-fno-builtin', '-nostdlib', '-fno-asynchronous-unwind-tables', '-fno-stack-protector', '-fno-strict-aliasing', '-w']
+        open(d+'/p.ll', 'w').write(ir); lvl = '-Oz' if small else '-O3'; base = [CC]+o.cflags+['-flto', '-ffreestanding', '-fno-builtin', '-nostdlib', '-fno-asynchronous-unwind-tables', '-fno-stack-protector', '-fno-strict-aliasing', '-w']
         c = base+[lvl, '-static', '-fuse-ld=lld', '-Wl,--omagic,--build-id=none,-z,nognustack,--gc-sections,--strip-all', '-Wl,--defsym=H=0', f'-Wl,--lto-O{2 if small else 3}']
-        if asm: subprocess.run(['clang']+o.cflags+[lvl, '-w', '-S', d+'/p.ll', '-o', asm])
+        if asm: subprocess.run([CC]+o.cflags+[lvl, '-w', '-S', d+'/p.ll', '-o', asm])
         r = subprocess.run(c+[d+'/p.ll', runtime(base, (['-DHEAP'] if g.heap else [])+(['-DWINDOW'] if g.window else [])+(['-DWORDS'] if g.onlywords else [])+(['-DBLOCK'] if any(f in g.decl for f in ('rt_nextint', 'rt_ints')) and not any(f in g.decl for f in ('rt_token', 'rt_tokens', 'rt_line', 'rt_input')) else [])+(['-DNUR=1ULL'] if stress else [])+(['-DSMALL'] if small else []), small), '-o', d+'/x'], capture_output=True, text=True)
         if r.returncode: raise Err('backend:\n'+r.stderr[:3000])
         strip_sections(d+'/x'); data = open(d+'/x', 'rb').read()

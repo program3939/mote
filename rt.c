@@ -214,8 +214,9 @@ void rt_resize(u32 h, i64 n, u64 es) { L *l = LH(h); if (n < 0) rt_trap(3); if (
 u32 rt_sub(u32 h, i64 a, i64 b, u64 es, i64 line) { L *l = LH(h); if (a < 0) a += l->n; if (b < 0) b += l->n; if (b > l->n) b = l->n; if (a < 0) a = 0; (void)line; i64 n = b > a ? b - a : 0; u32 r = rt_list(n, es); memcpy(A(LH(r)->d), A(l->d) + a * es, n * es); return r; }
 void rt_extend(u32 h, u32 g, u64 es) { L *l = LH(h), *m = LH(g); u64 k = m->n; if (l->n + k > l->c) rt_grow(h, l->n + k, es); memcpy(A(l->d) + l->n * es, A(m->d), k * es); l->n += k; }
 u32 rt_cat2(u32 a, u32 b, u64 es) { u32 r = rt_list((u64)LH(a)->n + LH(b)->n, es); memcpy(A(LH(r)->d), A(LH(a)->d), LH(a)->n * es); memcpy(A(LH(r)->d) + LH(a)->n * es, A(LH(b)->d), LH(b)->n * es); return r; }
-u32 rt_rep(u32 a, i64 k, u64 es) { L *l = LH(a); if (k < 0) k = 0; u64 b = l->n * es; u32 r = rt_list(l->n * k, es); u8 *d = A(LH(r)->d), *s = A(l->d); int z = 1; for (u64 i = 0; i < b; i++) z &= !s[i]; if (z) { memset(d, 0, b * k); return r; }
-  for (i64 i = 0; i < k; i++) copy(d + i * b, s, b); return r; }
+/* k copies of a list: the first is copied, then the filled part is copied on in blocks that stay in the cache */
+void fill(u8 *d, const u8 *s, u64 b, u64 n) { if (!n) return; if (b == 1) { memset(d, *s, n); return; } memcpy(d, s, b); u64 k = b; while (k < n) { u64 m = k <= 1 << 17 ? k : k - k % b < 1 << 17 ? k : (1 << 17) / b * b; if (!m) m = b; if (m > n - k) m = n - k; memcpy(d + k, d, m); k += m; } }
+u32 rt_rep(u32 a, i64 k, u64 es) { L *l = LH(a); if (k < 0) k = 0; u64 b = l->n * es; u32 r = rt_list(l->n * k, es); u8 *s = A(l->d); u64 z = b; while (z && !s[z - 1]) z--; if (!z) { u64 p = (u64)A(LH(r)->d); if (p < hw) memset((u8 *)p, 0, b * k); return r; } fill(A(LH(r)->d), s, b, b * k); return r; }
 void rt_insert(u32 h, i64 i, u64 es, i64 line) { L *l = LH(h); if (i < 0 || i > l->n) rt_trap(line << 4); if (l->n == l->c) rt_grow(h, l->n + 1, es); u8 *p = A(l->d) + i * es; memmove(p + es, p, (l->n - i) * es); l->n++; }
 void rt_remove(u32 h, i64 i, u64 es) { L *l = LH(h); u8 *p = A(l->d) + i * es; l->n--; memmove(p, p + es, (l->n - i) * es); }
 

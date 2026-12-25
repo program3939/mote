@@ -1,5 +1,5 @@
 """Mote 2 code generation: typed AST -> LLVM IR"""
-import struct as pystruct
+import re, struct as pystruct
 from parse import N, Err, walk
 from infer import F, C, show, REF, PSEUDO
 from kernel import kernel, work
@@ -28,11 +28,12 @@ class Gen:
             i = todo.pop()
             if id(i) in s.reach: continue
             s.reach[id(i)] = i; todo += i.calls.values()
-        insts = list(s.reach.values()); s.gdir = set(); s.constants(insts); s.direct(insts); s.analyse(insts)
+        insts = list(s.reach.values()); s.gdir = set(); s.mutations(insts); s.constants(insts); s.direct(insts); s.analyse(insts)
         for i in insts: s.function(i)
         s.typetable()
         at = f'"target-cpu"="{s.o.cpu}" "target-features"="{s.o.feat}" "prefer-vector-width"="{s.o.vb*8}" "min-legal-vector-width"="{s.o.vb*8}"'
         s.glob += [f'@g.{n} = internal global {s.lt(F(s.inf.main.vars[n]))} {s.zero(F(s.inf.main.vars[n]))}' for n in sorted(s.inf.shared) if n in s.inf.main.vars]
+        s.glob += [f'{q} = internal global i32 0' for q in sorted(s.gviews)]+['@nilhdr = internal constant [4 x i32] zeroinitializer, align 8']
         return '\n'.join([f'target triple = "{s.o.triple}"', '@H = external global [0 x i8]']+s.glob+s.funs+sorted(s.decl.values())+[f'attributes #0 = {{ nounwind {at} }}', f'attributes #1 = {{ nounwind minsize optsize {at} }}', 'attributes #2 = { cold noreturn nounwind }', f'attributes #3 = {{ nounwind "target-cpu"="{s.o.cpu}" "target-features"="{s.o.feat}" "prefer-vector-width"="{min(s.o.vb*8, 256)}" }}']+s.md)+'\n'
     def analyse(s, insts):
         """call graph facts: which functions allocate, which are hot, whether regions are used at all"""
@@ -206,7 +207,37 @@ class Gen:
         if 'likely' not in s.tags: s.tags['likely'] = len(s.md); s.md.append(f'!{len(s.md)} = !{{!"branch_weights", i32 1048576, i32 1}}')
         return s.tags['likely']
     def addr(s, h, off=0): a = s.op(f'shl nuw nsw i64 {s.op(f"zext i32 {h} to i64")}, 3'); p = s.op(f'getelementptr i8, ptr @H, i64 {a}'); return s.op(f'getelementptr i8, ptr {p}, i64 {off}') if off else p
-    def hdr(s, h, f): return s.op(f'load i32, ptr {s.addr(h, 4*f)}, align 4{s.tag("hdr")}')
+    # Views: a list whose alias class (type cell) never changes its length keeps address, length and width as plain values next to every
+    # variable holding it.  They are read together with the variable, written with it, and refreshed when a collection moved the object.
+    def stable(s, c): c = F(c); return not s.o.small and (c.k == 'X' or c.k == 'L' and id(c) not in s.mut)
+    def fields(s, c): return (0, 1, 3) if F(c).k == 'X' else (0, 1)
+    def look(s, r, c):
+        """header fields of a list value; nil reads as an empty list"""
+        if r in s.viewof: return s.viewof[r]
+        b = s.addr(r) if r in s.alive else s.op(f'select i1 {s.op(f"icmp eq i32 {r}, 0")}, ptr @nilhdr, ptr {s.addr(r)}')
+        return {f: s.op(f'load i32, ptr {s.op(f"getelementptr i8, ptr {b}, i64 {4*f}") if f else b}, align 4{s.tag("hdr")}') for f in s.fields(c)}
+    def vslot(s, p, f):
+        q = f'{p}.v{f}'
+        if p[0] == '@': s.gviews.add(q); return q
+        return s.slot('i32', q)
+    def keepview(s, p, r, c):
+        if s.stable(c):
+            for f, x in s.look(r, c).items(): s.e(f'store i32 {x}, ptr {s.vslot(p, f)}{s.tag("global") if p[0] == "@" else ""}')
+    def mutations(s, insts):
+        """alias classes of lists that anything in the program lengthens or shortens"""
+        s.mut = set(); s.gviews = set(); s.viewof = {}
+        def note(i, q):
+            c = i.ty.get(id(q)) or (i if '.' in q.a[0] or i is s.inf.main or q.a[0] in i.f['locals'] else s.inf.main).vars.get(q.a[0]) if q.k == 'var' else i.ty.get(id(q))
+            if c is not None: s.mut.add(id(F(c)))
+        for i in insts:
+            for n in walk(i.f['body']):
+                if n.k == 'aug': note(i, n.a[0])
+                elif n.k == 'call' and id(n) not in i.calls and n.a[0] in ('push', 'pop', 'insert', 'resize', 'clear'): note(i, n.a[1][0])
+                elif n.k == 'comp' and n.rec: note(i, n)
+    def hdr(s, h, f):
+        v = s.viewof.get(h)
+        if v and f in v: return v[f]
+        return s.op(f'load i32, ptr {s.addr(h, 4*f)}, align 4{s.tag("hdr")}')
     def hlen(s, h): return s.op(f'zext i32 {s.hdr(h, 1)} to i64')
     def loadp(s, p, c):
         """load an element of type c from address p"""
@@ -251,14 +282,14 @@ class Gen:
 
     # ------------------------------------------------------------ functions
     def function(s, i):
-        s.i = i; s.t = 0; s.alive = set(); s.out = []; s.alloca = {}; s.traps = {}; s.loops = []; s.bind = {}; s.regs = []; s.safe = set(); s.blk = 'entry'; s.ismain = i is s.inf.main
+        s.i = i; s.t = 0; s.viewof = {}; s.alive = set(); s.out = []; s.alloca = {}; s.traps = {}; s.loops = []; s.bind = {}; s.regs = []; s.safe = set(); s.blk = 'entry'; s.ismain = i is s.inf.main
         body = i.f['body']; s.names = {}
         for n in walk(body):
             if n.k == 'var': s.names[n.a[0]] = s.names.get(n.a[0], 0)+1
         ps = []
         for j, (p, c) in enumerate(zip(i.f['ps'], i.ps)):
             vc = i.vars.get(p, c); s.names[p] = s.names.get(p, 0)+1
-            ps.append(f'{s.lt(c)} %a{j}'); s.e(f'store {s.lt(vc)} {s.conv(s.val(f"%a{j}", c), vc)}, ptr {s.varp(p)}')
+            ps.append(f'{s.lt(c)} %a{j}'); r = s.conv(s.val(f"%a{j}", c), vc); s.e(f'store {s.lt(vc)} {r}, ptr {s.varp(p)}'); s.keepview(s.varp(p), r, vc)
         s.freg = None
         if not s.ismain and s.wantfreg(i): h = [None, None, None]; s.open(h, True); s.freg = h[2]
         s.block(body); ret = 'void' if s.ismain else s.lt(i.ret); ret = 'void' if F(i.ret).k in ('V', None) else ret
@@ -268,7 +299,17 @@ class Gen:
         al = [f'  {k} = alloca {t}, align {16 if t[0] == "[" else 8}' for k, t in s.alloca.items()]
         zi = [f'  store {t} {"0" if t[0] == "i" else fl(0) if t == "double" else "zeroinitializer"}, ptr {k}' for k, t in s.alloca.items() if k.startswith('%v.')]
         sig = f'define void @mote_main() {"#1" if s.o.small else "#3"} {{' if s.ismain else f'define internal fastcc {ret} @f.{i.name}({", ".join(ps)}) {"#3" if (i.hot or i.loops) and not s.o.small else "#1"} {{'
-        s.funs.append('\n'.join([sig, 'start:']+al+zi+['  br label %entry', 'entry:']+s.clean(s.out)+['}']))
+        text = '\n'.join([sig, 'start:']+al+zi+['  br label %entry', 'entry:']+s.clean(s.out)+['}']); s.funs += [text] if s.ismain else s.unfold(i, text)
+    def unfold(s, i, text):
+        """a small recursive function is inlined into itself a few times: fewer calls, and conditions known from the outer level fall away"""
+        me = f'@f.{i.name}('; c = text.count('call fastcc')-sum(1 for l in text.split('\n') if 'call fastcc' in l and me not in l); n = text.count('\n')
+        if s.o.small or not c or s.freg or i.loops or not i.hot: return [text]
+        lv, total = 0, n
+        while lv < 3 and total+n*c**(lv+1) <= 1200: lv += 1; total += n*c**lv
+        if not lv: return [text]
+        head, body = text.split('\n', 1); nm = lambda k: f'@f.{i.name}.in{k}(' if k else me; out = []
+        for k in range(lv+1): out.append((head if not k else re.sub(r' #\d+ \{$', ' alwaysinline #0 {', head.replace(me, nm(k))))+'\n'+body.replace(me, nm((k+1) % (lv+1))))
+        return out
     @staticmethod
     def clean(out):
         """drop instructions after a terminator"""
@@ -445,7 +486,10 @@ class Gen:
             c = F(s.inf.main.vars.get(n))
             if s.hasref(c): ps.append(f'@g.{n}'); cs.append(c)
         for p, c in zip(ps, cs): s.e(f'store {s.lt(c)} {s.move(s.op(f"load {s.lt(c)}, ptr {p}"), c)}, ptr {p}')
-        r = s.move(ret.r, ret.t) if ret is not None else None; s.call('void', 'rt_cend'); return r
+        r = s.move(ret.r, ret.t) if ret is not None else None; s.call('void', 'rt_cend')
+        for p, c in zip(ps, cs):
+            if s.stable(c): s.keepview(p, s.op(f'load i32, ptr {p}'), c)
+        return r
     def move(s, r, c):
         c = F(c)
         if c.k == 'T':
@@ -524,7 +568,7 @@ class Gen:
         if c.k == 'V': raise Err(f'{n.split(".")[0]} has no value')
         if n in s.bind: del s.bind[n]
         if c.k in ('L', 'X', 'M') and v.k == 'h' and v.r in s.alive: s.valid(v.r)
-        v = s.outlive(v, c, n); p = s.varp(n); s.e(f'store {s.lt(c)} {s.conv(v, c)}, ptr {p}{s.tag("global") if p[0] == "@" else ""}')
+        v = s.outlive(v, c, n); p = s.varp(n); r = s.conv(v, c); s.e(f'store {s.lt(c)} {r}, ptr {p}{s.tag("global") if p[0] == "@" else ""}'); s.keepview(p, r, c)
     def valid(s, h):
         """tell LLVM that this object exists: reading its header may be moved in front of loops"""
         if not s.o.small: s.decl.setdefault('llvm.assume', 'declare void @llvm.assume(i1)'); p = s.addr(h, 0); s.e(f'call void @llvm.assume(i1 true) [ "dereferenceable"(ptr {p}, i64 16), "align"(ptr {p}, i64 8) ]')
@@ -533,7 +577,9 @@ class Gen:
         k = s.vkey(s.i, n)
         if k in s.const: return ci(s.const[k])
         if k in s.cstr: return V('S', s.lit(s.cstr[k]), C('S'), s.cstr[k])
-        c = s.vcell(n); p = s.varp(n); return s.val(s.op(f'load {s.lt(c)}, ptr {p}{s.tag("global") if p[0] == "@" else ""}'), c)
+        c = s.vcell(n); p = s.varp(n); g = s.tag("global") if p[0] == "@" else ""; v = s.val(s.op(f'load {s.lt(c)}, ptr {p}{g}'), c)
+        if v.k == 'h' and s.stable(c): s.viewof[v.r] = {f: s.op(f'load i32, ptr {s.vslot(p, f)}{g}') for f in s.fields(c)}
+        return v
     def assign(s, t, v, st):
         if t.k == 'var': return s.setvar(t.a[0], v)
         if t.k == 'tup':
@@ -741,8 +787,11 @@ class Gen:
             A, B = s.lab(), s.lab(); s.br(s.b1(s.ex(g.a[0])), A, B); s.lbl(A); sb = dict(s.bind); s.gens(rest, body, bnode, None, idx, md, False); s.jmp(B); s.lbl(B); s.merge(sb); return
         sb = dict(s.bind); sf = set(s.safe); asg = s.assigned_in([rest, bnode])
         def put(n, v):
-            if n in asg or n not in s.names and False: s.e(f'store {s.lt(s.vcell(n))} {s.conv(v, s.vcell(n))}, ptr {s.varp(n)}')
-            else: s.bind[n] = v
+            c = s.vcell(n)
+            if n in asg: r = s.conv(v, c); s.e(f'store {s.lt(c)} {r}, ptr {s.varp(n)}'); s.keepview(s.varp(n), r, c)
+            else:
+                s.bind[n] = v
+                if v.k == 'h' and s.stable(c): s.viewof[v.r] = s.look(v.r, c)
         def step(f):
             """run f as loop body with the region reset at its end"""
             def b(i, nx):
@@ -1138,7 +1187,10 @@ class Gen:
         if r.c is None: s.guard(s.op(f'icmp ne i64 {y}, 0'), e, 2)
         elif r.c == 0: raise Err(f'line {e.ln}: division by zero')
         if r.c is not None and r.c > 0 and r.c & (r.c-1) == 0: return V('i', s.op(f'ashr i64 {x}, {r.c.bit_length()-1}') if o == '//' else s.op(f'and i64 {x}, {r.c-1}'), I)
-        if nl and nr: return V('i', s.op(f'{"udiv" if o == "//" else "urem"} i64 {x}, {y}'), I)
+        if nl and nr:
+            w = lambda v, q: v.c is not None and v.c < 1 << 32 or q is not None and s.ty(q).k == 'i' and s.ty(q).b <= 32
+            if w(l, le) and w(r, re): return V('i', s.op(f'zext i32 {s.op(f"{"udiv" if o == "//" else "urem"} i32 {s.op(f"trunc i64 {x} to i32")}, {s.op(f"trunc i64 {y} to i32")}")} to i64'), I)
+            return V('i', s.op(f'{"udiv" if o == "//" else "urem"} i64 {x}, {y}'), I)
         m = s.op(f'srem i64 {x}, {y}')
         if r.c is not None and r.c > 0 or nr: adj = s.op(f'icmp slt i64 {m}, 0')
         else: adj = s.op(f'and i1 {s.op(f"icmp ne i64 {m}, 0")}, {s.op(f"icmp slt i64 {s.op(f"xor i64 {m}, {y}")}, 0")}')
