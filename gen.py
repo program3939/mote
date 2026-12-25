@@ -1393,12 +1393,20 @@ class Gen:
     def kernel(s, e, into=None, ptr=None):
         """try the lane engine.  For arrays: when an index check fails at run time the ordinary code runs instead"""
         r = kernel(s, e, into, ptr)
-        if r == 'both':
-            E = s.fallback; s.nokern += 1; t = s.ty(e); ec = F(t.a[0]); ix = []; gs, b = e.a
-            if ptr: at = lambda: s.op(f'getelementptr {s.st(ec)[0]}, ptr {ptr}, i64 {ix[0] if len(gs) == 1 else s.op(f"add i64 {s.op(f"mul i64 {ix[0]}, {s.dirdims[1]}")}, {ix[1]}")}')
-            else: d = s.hdr(into, 0); w = s.op(f'zext i32 {s.hdr(into, 3)} to i64'); at = lambda: s.at(d, ix[0] if len(gs) == 1 else s.op(f'add i64 {s.op(f"mul i64 {ix[0]}, {w}")}, {ix[1]}'), ec)
-            s.gens(gs, lambda nx: s.storep(at(), s.bodyx(b), ec), b, None, ix); s.jmp(E); s.lbl(E); s.nokern -= 1; return True
+        if r == 'tiled':                                          # small sizes: the same without blocking
+            E = s.fallback; nt, s.notile = s.notile, True; r = kernel(s, e, into, ptr); s.notile = nt
+            if r is True: s.jmp(E); s.lbl(E); return True
+            if r == 'both': E2 = s.fallback; s.plain(e, into, ptr, E2); s.jmp(E); s.lbl(E); return True
+            s.fallback = E; r = 'both'
+        if r == 'both': s.plain(e, into, ptr, s.fallback); return True
         return r
+    notile = False
+    def plain(s, e, into, ptr, E):
+        """the array expression without the lane engine"""
+        s.nokern += 1; t = s.ty(e); ec = F(t.a[0]); ix = []; gs, b = e.a
+        if ptr: at = lambda: s.op(f'getelementptr {s.st(ec)[0]}, ptr {ptr}, i64 {ix[0] if len(gs) == 1 else s.op(f"add i64 {s.op(f"mul i64 {ix[0]}, {s.dirdims[1]}")}, {ix[1]}")}')
+        else: d = s.hdr(into, 0); w = s.op(f'zext i32 {s.hdr(into, 3)} to i64'); at = lambda: s.at(d, ix[0] if len(gs) == 1 else s.op(f'add i64 {s.op(f"mul i64 {ix[0]}, {w}")}, {ix[1]}'), ec)
+        s.gens(gs, lambda nx: s.storep(at(), s.bodyx(b), ec), b, None, ix); s.jmp(E); s.lbl(E); s.nokern -= 1
     def order(s, v, c):
         """64 bit word that sorts like v; kind 1 = string compared at the end"""
         c = F(c)

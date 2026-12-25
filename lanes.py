@@ -1391,17 +1391,20 @@ class Gen:
         if any(g[0] != 'rng' or g[4] != ('num', 1) or g[2] != ('num', 0) for g in gens[-2:]) or len(body[2]) != 1 or body[2][0][0] != 'rng': return False
         u = {g[1] for g in gens[-2:]}
         if any(n[0] == 'var' and n[1] in u for n in walk(body[2])) or s.dyn(body[3]) or any(n[0] == 'block' for n in walk(body[3])): return False
-        return all(d.c is not None and d.c >= 64 for d in dv[-2:])
+        if all(d.c is not None and d.c >= 64 for d in dv[-2:]): return True
+        if not s.maytile or any(d.c is not None and d.c < 64 for d in dv[-2:]): return False
+        s.dyntile = [g for g, d in zip(gens[-2:], dv[-2:]) if d.c is None]; return True          # sizes known at run time only: kernel.py checks them in front
+    maytile = False; dyntile = ()
     def tile(s, a, key, gens, body, lin, p):
         """R rows x K vectors of accumulators live in registers while the contraction index runs"""
         gi, gj = gens[-2:]; gk = body[2][0]; info = s.lane.get(key, (32, 0)); W = s.o.vb*8//info[0]*(4 if s.o.vb == 64 else 2); R = 6; bk = ('tacc', id(body))
-        n, m = (int(s.dry(lambda: s.trip(g)).c) for g in (gi, gj)); s.join(bk, const(0))
+        s.join(bk, const(0))
         def nest():
-            sv = dict(s.bind)
+            sv = dict(s.bind); n, m = s.trip(gi), s.trip(gj); nR, mW = s.arith('-', n, const(R), 64), s.arith('-', m, const(W), 64)
             def block(j, i):
-                j = s.minmax('min', j, const(m-W)); i = s.minmax('min', i, const(n-R))
+                j = s.minmax('min', j, mW); i = s.minmax('min', i, nR)
                 s.W, s.lw, s.maxw, s.vecset, s.mask, s.padded = W, info[0], 32, set(), None, False
-                js = V('i', None, 0, True, 0, m-1, st=1, base=j); ii = [s.arith('+', i, const(r), 64) for r in range(R)]
+                js = V('i', None, 0, True, 0, max(m.hi-1, 0), st=1, base=j); ii = [s.arith('+', i, const(r), 64) for r in range(R)]
                 ty, w = s.sty(bk, True); T = s.vty(ty, True); ps = [s.slot(f'%ta{r}.{id(body)}', T) for r in range(R)]
                 for q in ps: s.e(f'store {T} zeroinitializer, ptr {q}')
                 s.bind[gj[1]] = js; lo, hi, st = s.extent(gk); tn = s.trip_hi(gk)
@@ -1419,7 +1422,7 @@ class Gen:
                     o = s.op(f'load {T}, ptr {ps[r]}'); v = V('f', o, 64, True) if ty == 'double' else V('i', o, w, True, *s.vt[bk][1:])
                     s.ajoin(a, v); s.astore(a, lin(s.cursor + [ii[r], js]), v, p)
                 mw = s.maxw; s.W = 0; s.vecset = set(); s.note(key, (max(mw, info[0]), 0))
-            s.for_i(const(0), const(m), const(W), lambda j: s.for_i(const(0), const(n), const(R), lambda i: block(j, i))); s.bind = sv
+            s.for_i(const(0), m, const(W), lambda j: s.for_i(const(0), n, const(R), lambda i: block(j, i))); s.bind = sv
         s.loops(gens[:-2], nest, s.cursor)
     def trip_hi(s, g):
         t = s.dry(lambda: s.trip(g)); return max(1, t.hi)

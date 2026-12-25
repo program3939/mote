@@ -261,10 +261,13 @@ def kernel(g, e, h=None, ptr=None, rec=None):
             if not rec: ec = F(t.a[0]); st, w, x = g.st(ec); cv.ar['$out'] = dict(dims=[None]*len(gs), ec=ec, dir=None, n='out', ty=('double', 64, False) if st == 'double' else (st, w*8, x == 'zext' and w < 4), ek='f' if ec.k == 'f' else 'i', lo=0 if ec.b < 63 else lanes.I64[0], hi=(1 << max(ec.b, 1))-1 if ec.b < 63 else lanes.I64[1])
             if not rec and st == 'float': return None
         main = [('expr', [node])]
-        k = K(main, {}, g.o); k.setup(cv.sc, cv.ar, node, out)
+        k = K(main, {}, g.o); k.setup(cv.sc, cv.ar, node, out); k.maytile = not g.notile
         if rec: k.last = {'$last': [1]}; k.uses = {'$last': sum(n == ('var', '$last') for n in lanes.walk(node))+1}
         if not k.profitable(): return None
-        k = K(main, {}, g.o); k.setup(cv.sc, cv.ar, node, out)
+        tl = {x[1] for x in k.dyntile}                            # blocked loops need at least 64 rows and columns
+        for x, y in zip(e.a[0] if e.k == 'comp' else (), node[1] if node[0] == 'comp' else ()):
+            if y[1] in tl: cv.checks.append((None, 0, num(0), N('bin', '-', N('bin', '-', x.a[2], x.a[1]), num(64))))
+        k = K(main, {}, g.o); k.setup(cv.sc, cv.ar, node, out); k.maytile = not g.notile
         if rec: k.last = {'$last': [1]}; k.uses = {'$last': sum(n == ('var', '$last') for n in lanes.walk(node))+1}
         name = f'k.{len(g.kern)}'; text = k.gen(name)
     except (No, Err, RecursionError): return None
@@ -310,5 +313,5 @@ def kernel(g, e, h=None, ptr=None, rec=None):
         if k.ret == 'void': g.e(call); return True
         r = g.op(call); return g.val(r, C('f')) if k.ret == 'double' else g.val(r, C('i', 63))
     A, B, E = g.lab(), g.lab(), g.lab(); g.e(f'br i1 {ok}, label %{A}, label %{B}, !prof !{g.likely()}'); g.lbl(A)
-    if k.ret == 'void': g.e(call); g.jmp(E); g.lbl(B); g.fallback = E; return 'both'
+    if k.ret == 'void': g.e(call); g.jmp(E); g.lbl(B); g.fallback = E; return 'tiled' if tl and not rec else 'both'
     p = g.slot(k.ret); g.e(f'store {k.ret} {g.op(call)}, ptr {p}'); g.jmp(E); g.lbl(B); g.nokern += 1; v = g.rectable(e) if rec else g.red(e); g.nokern -= 1; c = C('f') if k.ret == 'double' else C('i', 63); g.e(f'store {k.ret} {g.conv(v, c)}, ptr {p}'); g.jmp(E); g.lbl(E); return g.val(g.op(f'load {k.ret}, ptr {p}'), c)
