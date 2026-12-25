@@ -55,6 +55,7 @@ Nur die Spalte „unabhängig“ ist ein Beleg. Danach habe ich allgemeine Schw�
 
 - Die Primzahlen waren im ersten Test 150× langsamer. Ursache war ein Fehler, den ich kurz vor dem Einfrieren eingebaut hatte.
 - Bei „Ähnliche Beiträge“ fehlte meinem Programm anfangs ein Trick des Originals. Im Endstand ist er enthalten.
+- Beim Brainfuck-Interpreter lief Rust im unabhängigen Test ohne den Schalter `QUIET`, im Endstand mit. Die Rust-Zeit ist in beiden Fällen etwa gleich.
 - JSON ist mit der untypisierten Rust-Fassung verglichen, die wie Mote einen Baum aufbaut. Rusts typisierte Fassung ist etwa 3× schneller als Mote.
 - Base64: Rust ruft eine fertige Bibliothek auf, Mote enthält den ganzen Algorithmus. Daher hat Mote dort mehr Token.
 
@@ -66,7 +67,7 @@ Nur die Spalte „unabhängig“ ist ein Beleg. Danach habe ich allgemeine Schw�
 - **Fließkommasummen** können in den letzten Stellen abweichen.
 - **Sicherheit.** Zugriff über `nil` stürzt ab. Rust schließt solche Fehler beim Übersetzen aus.
 - **Reife.** Der Compiler ist jung. Beim Testen fand ich mehrere stille Speicherfehler. Sie sind behoben, weitere sind möglich.
-- **Fehlt ganz:** Threads, Netzwerk, reguläre Ausdrücke, Zufallszahlen. Vier der 18 früheren Entwicklungsaufgaben (Regex, HTTP-Server, Koroutinen, secp256k1) sind deshalb nicht umgesetzt.
+- **Fehlt ganz:** Threads, Netzwerk, reguläre Ausdrücke, Zufallszahlen. Vier der 18 Aufgaben der ersten Entwicklungssammlung (Regex, HTTP-Server, Koroutinen, secp256k1) sind nicht umgesetzt.
 - **RISC-V** funktioniert, aber ohne SIMD und nur im Emulator geprüft.
 
 ## Geprüft
