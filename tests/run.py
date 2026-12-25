@@ -32,7 +32,7 @@ t('s="hello world"\nlen s,s[0],s[-1],s[1:4],s[:2],s[6:]\ns.upper(),s.replace("o"
 t('trim "  x y \\n",starts("abc","ab"),ends("abc","bc"),rev "abc",chr 65,str 5+"x",bytes([72,105])\n"a"<"b","abc"<"abd","ab"<"a"\nfor c in "hi": c\nx=5\n"{{{x}}} {x>3?"y":"n"}"', 'x y 1 1 cba A 5x Hi\n1 1 0\n104\n105\n{5} y')
 t('s=""\nfor i<5: s+=str i\ns\nt=s\ns+="a"\nt+="b"\ns,t', '01234\n01234a 01234b'); t('"caf\u00e9",len "\u00e9"', 'caf\u00e9 2'); t('s="abc"\ns[3]', 'error in line 2: index out of range'); t('int "12a"', 'error in line 1: not a number')
 # --- maps
-t('m={}\nm["a"]=1\nm["b"]+=2\nm["a"]+=5\nm["a"],m["b"],m["zz"],len m\n"a" in m,"q" in m\nfor k,v in m: k,v\ndel(m,"a")\nlen m,m["a"]\nm', '6 2 0 2\n1 0\na 6\nb 2\n1 0\nb 2')
+t('m={}\nm["a"]=1\nm["b"]+=2\nm["a"]+=5\nm["a"],m["b"],m["zz"],len m\n"a" in m,"q" in m\nfor k in sort keys m: k,m[k]\ndel(m,"a")\nlen m,m["a"]\nm', '6 2 0 2\n1 0\na 6\nb 2\n1 0\nb 2')
 t('m={i<0: 1}' if 0 else 'm={3:"x",5:"y"}\nm[3]+m[5],keys m,vals m\nsort k in m: -k', 'xy 3 5 x y\n5 3'); t('m={}\nfor i<1000: m[i*7919%1009]=i\nsum k in m: m[k]\nfor i<500: del(m,i)\nlen m,sum keys m\nfor i<1000: m[i]+=1\nlen m', None)
 t('m={}\nm[1,2]=5\nm[2,1]+=3\nm[1,2],m[2,1],m[0,0],(1,2) in m\ng={}\nfor w in ["a","bb","cc","d"]: \n if not len w in g: g[len w]=[]\n g[len w]+=w\ng[1],g[2]', '5 3 0 1\na d bb cc')
 t('m={}\nfor l in lines:\n for w in l.split(): m[w]+=1\nfor w in sort(k in m: (-m[k],k)): "{w} {m[w]}"', 'b 3\na 2\nc 2\ndd 1', 'b a b  c\nc b dd\n a')
@@ -46,6 +46,128 @@ t('best=""\nm={}\nfor i<300:\n s="k{i}"\n if s>best: best=s\n m[s]=s+"v"\n last=
 t('g=[i<5: []]\nfor i<100:\n t="x"*i\n g[i%5]+=t\n if i%10==0: g[0]=[t]\nsum a in g: sum s in a: len s', None); t('f(n)=\n r=[]\n for i<n:\n  u=[k<i: k*k]\n  r+=sum u\n r\nx=0\nfor q<50:\n a=f(q)\n x+=len a\n b=f(3)\n if a: x+=a[-1]\nx,b', None)
 t('s=""\nfor i<2000:\n s+="{i%10}"\n t=s[-3:]+"q"\nlen s,s[1995:],t', '2000 56789 789q'); t('a=[i<3: "n{i}"]\nfor r<100:\n b=[x in a: x+"!"]\n a=[x in b: x[:-1]]\na', 'n0 n1 n2'); t('w={}\nfor l in lines:\n p=l.split(",")\n w[p[0]]=p\nw["b"][1],len w', '20 3', 'a,10\nb,20\nc,30')
 t('o=[]\nfor i<40:\n for j<40:\n  s="{i}-{j}"\n  if i==j: o+=s\n  c=[j,i]\n  if j==0: d=c\nlen o,o[7],d', '40 7-7 0 39'); t('swap2(a)=\n t=a[0]\n a[0]=a[1]\n a[1]=t\nz=["a","b"]\nfor i<5:\n z[0]=z[0]+"x"\n swap2(z)\nz', None)
+t('''struct T k l r
+ins(t,k)=
+ if t==nil: return T(k,nil,nil)
+ junk=[i<5: k+i]
+ if k<t.k: t.l=ins(t.l,k)
+ elif k>t.k: t.r=ins(t.r,k)
+ if sum junk<0: "never"
+ t
+del1(t,k)=
+ if t==nil: return t
+ if k<t.k:
+  t.l=del1(t.l,k)
+  return t
+ if k>t.k:
+  t.r=del1(t.r,k)
+  return t
+ if t.l==nil: return t.r
+ if t.r==nil: return t.l
+ m=t.r
+ while m.l: m=m.l
+ t.k=m.k
+ t.r=del1(t.r,m.k)
+ t
+lst(t,a)=
+ if t:
+  lst(t.l,a)
+  a+=t.k
+  lst(t.r,a)
+t=nil
+x=7
+s={}
+for i<600:
+ x=(x*1103515245+12345)%2147483648
+ k=x//65536%100
+ if i%3: t=ins(t,k); s[k]=1
+ else: t=del1(t,k); del(s,k)
+a=[]
+lst(t,a)
+b=sort keys s
+len a==len b and all i: a[i]==b[i]''', '1')
+t('''struct N k v p n
+g={}
+h=N("",[0],nil,nil)
+h.p=h
+h.n=h
+x=3
+for t<900:
+ x=(x*48271)%2147483647
+ k="key{x%60}"
+ e=g[k]
+ if e:
+  e.v+=t
+  e.p.n=e.n
+  e.n.p=e.p
+ elif len g>=20:
+  e=h.n
+  h.n=e.n
+  e.n.p=h
+  del(g,e.k)
+  e.k=k
+  e.v=[t]
+  g[k]=e
+ else:
+  e=N(k,[t],nil,nil)
+  g[k]=e
+ e.p=h.p
+ e.n=h
+ h.p.n=e
+ h.p=e
+c=0
+w=0
+e=h.n
+while e!=h:
+ c+=1
+ w+=sum(e.v)*c
+ if g[e.k]!=e: "broken"
+ e=e.n
+c,len g,w''', None)
+t('''b=[]
+c={}
+z=""
+best=[0]
+for i<400:
+ u=[j<i%7: "{i}.{j}"]
+ if i%5==0: b.push(u)
+ for w in u:
+  if len w>4: c[w]=[w+"!",str i]
+ z+=str(i%10)
+ if len u>len best: best=[w in u: len w]
+ if i%50==49: b=[q in b: q[:3]]
+ p,q=[i],"s{i}"
+sum a in b: len a
+sum a in b: sum w in a: len w
+len c,c["399.0"],best,len z,z[-5:],p,q
+sum k in c: len c[k][0]''', None)
+t('''f(n)=
+ r=[]
+ for i<n:
+  t=[k<i: str k]
+  r+=join(t,"")
+ r
+g(n)=n<2?[n]:g(n-1)+[x in g(n-2): x+1]
+a=[]
+for i<30:
+ q=f(i%9)
+ a+=q
+ h=g(i%8)
+ a+=str(sum h)
+len join(a,",")
+a[-1],a[17]''', None)
+t('''m={}
+for i<50:
+ m[i%5,i%3]+=i
+ l=m[9,i%4]
+ k=[i,i+1]
+n={}
+for i<300:
+ if not i%11 in n: n[i%11]=[]
+ n[i%11]+=(i,"v{i}")
+s=0
+for k in n: for a,b in n[k]: s+=a*len b
+s,sum k in m: m[k]''', None)
 # --- input and output
 t('sum x in ints: x', '6', '1,2\n 3\n'); t('sum x in ints: x', 'error in line 1: not a number', '1 2x 3'); t('for l in lines: len l,l', '2 ab\n0 \n3 xyz', 'ab\n\nxyz'); t('s=input\nlen s\ns.split("\\n")[1]', '7\ncd', 'ab\ncd\ne'); t('n=arg\nn*2,len args', '14 1', '', ('7',)); t('a=line\nb=line\nb+a', 'yx', 'x\ny\n')
 t('put "a"\nput 5\nput "{1+1}\\n"\nx=[1,2]\n"{x} {(1,2)}"', 'a52\n1 2 1 2'); t('count c in input: c==10', '3', 'a\nb\n\n'); t('for w in words: put w[0:1]', 'abc', 'aa bb\ncc'); t('sort words', 'a b c', 'c a b')
@@ -53,7 +175,7 @@ big = random.Random(3); nums = [big.randrange(-10**12, 10**12) for _ in range(30
 lw = ['w%d' % big.randrange(400) for _ in range(5000)]
 from collections import Counter
 cn = Counter(lw); top = sorted(cn, key=lambda k: (-cn[k], k))[:5]; t('c={}\nfor w in words: c[w]+=1\nfor w in (sort k in c: (-c[k],k))[:5]: "{w} {c[w]}"', '\n'.join(f'{w} {cn[w]}' for w in top), ' '.join(lw)); t('c={}\nfor w in words: c[w]+=1\nk=sort k in c: (-c[k],k)\nk[:5]', ' '.join(top), '\n'.join(lw))
-CFG = {'native': {}, 'small': dict(small=True), 'sse2': dict(cpu='x86-64')}
+CFG = {'native': {}, 'small': dict(small=True), 'sse2': dict(cpu='x86-64'), 'stress': dict(stress=True)}
 def job(j):
     (src, want, inp, args), sel = j; res = {}; d = tempfile.mkdtemp()
     for c, o in CFG.items():

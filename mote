@@ -26,13 +26,13 @@ def target(cpu, triple):
     o.cflags = a[1:]+o.mflag; _cache[cpu, triple] = o; return o
 def compile_ir(src, o, path='.'):
     main, p = parse(src, path); return Gen(Infer(main, p).run(), o)
-def build(src, out, cpu='native', triple=None, small=False, irout=None, path='.', asm=None):
+def build(src, out, cpu='native', triple=None, small=False, irout=None, path='.', asm=None, stress=False):
     o = target(cpu, triple); o.small = small; g = compile_ir(src, o, path); ir = g.run()
     if irout: open(irout, 'w').write(ir)
     with tempfile.TemporaryDirectory() as d:
         open(d+'/p.ll', 'w').write(ir); lvl = '-Oz' if small else '-O3'
         c = ['clang']+o.cflags+[lvl, '-flto', '-ffreestanding', '-fno-builtin', '-nostdlib', '-static', '-fuse-ld=lld', '-fno-asynchronous-unwind-tables', '-fno-stack-protector', '-fno-strict-aliasing', '-mno-red-zone' if False else '-w',
-             '-Wl,--omagic,--build-id=none,-z,nognustack,--gc-sections,--strip-all', '-Wl,--defsym=H=0']+(['-DHEAP'] if g.heap else [])+(['-DWINDOW'] if g.window else [])+([f'-Wl,--lto-O{2 if small else 3}'])
+             '-Wl,--omagic,--build-id=none,-z,nognustack,--gc-sections,--strip-all', '-Wl,--defsym=H=0']+(['-DHEAP'] if g.heap else [])+(['-DWINDOW'] if g.window else [])+(['-DNUR=1ULL'] if stress else [])+([f'-Wl,--lto-O{2 if small else 3}'])
         if o.vb == 64 and not small: c += ['-mprefer-vector-width=512']
         if asm: subprocess.run(['clang']+o.cflags+[lvl, '-w', '-S', d+'/p.ll', '-o', asm])
         r = subprocess.run(c+[d+'/p.ll', HERE+'/rt.c', '-o', d+'/x'], capture_output=True, text=True)

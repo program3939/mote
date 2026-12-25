@@ -1,10 +1,13 @@
 /* Mote 2 runtime: freestanding, no libc.  Only functions a program calls end up in the binary.
 
-   Memory.  Heap references are 32 bit: address / 8.  Two bump arenas:
-     T  temporaries and objects        4 GiB .. 16 GiB
-     P  buffers that outlive a region  16 GiB .. 32 GiB, with per-size free lists
-   A region (loop iteration) resets T in one instruction.  Storing a young reference into an older object
-   goes through rt_pin, which keeps the region; young strings and grown buffers move to P instead.
+   Memory.  Heap references are 32 bit: address / 8.  Objects have no headers and no reference counts.
+     T  bump arena for objects, strings and small buffers      4 GiB .. 16 GiB
+     P  grown buffers, with free lists                          16 GiB .. 32 GiB
+     S  scratch of the collector                                32 GiB .. 40 GiB
+   A region is a loop iteration or a call.  At its end the compiler knows every variable that can still reach
+   memory allocated inside it.  Usually there is none and T is reset with one store.  Otherwise the region keeps
+   growing until it exceeds a threshold; then the survivors are copied together, starting from those variables
+   and from the older objects that a write barrier recorded.  No stack maps, no pauses outside loop boundaries.
    Strings are values: address | length << 35. */
 typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; typedef unsigned long long u64; typedef long long i64; typedef __SIZE_TYPE__ uz;
 #define COLD __attribute__((minsize, noinline))
@@ -97,46 +100,82 @@ static const char *const why[] = {"index out of range", "not a number", "divisio
 COLD __attribute__((noreturn)) void rt_trap(i64 code) { rt_flush(); w = ob; we = ob + OB; static const char m[] = "error in line "; rt_puts(MK(m, 14)); rt_num(code >> 4); rt_puts(MK(": ", 2));
   const char *s = why[code & 15]; int n = 0; while (s[n]) n++; rt_puts(MK(s, n)); rt_char('\n'); u8 *p = ob; sys(WRITE, 2, (long)p, w - p, 0, 0, 0); w = ob; for (;;) sys(EXIT, 101, 0, 0, 0, 0, 0); }
 
-/* ---- arenas */
+/* ---- arenas and regions */
+#define INL __attribute__((always_inline))
+#define SB PE
+#define SE (40ULL << 30)
+#ifndef NUR
+#define NUR (1ULL << 20)                                               /* a region is collected when it exceeds this size */
+#endif
 u64 hp = TB;                                                         /* next free byte of T */
-u64 rt_rm = 0, rt_r0 = ~0ULL, rt_pinlo = ~0ULL;                       /* current region start, outermost region start, oldest object that points into a region */
-static u64 pp = PB, hw = TB; static u32 fl[40];
-COLD static void heap(void) { sys(MMAP, TB, PE - TB, 3, 0x4032 | 0, -1, 0); }
+u64 rt_rm = 0, rt_r0 = ~0ULL, rt_pin1 = ~0ULL;                        /* current region start, outermost region start, lowest place outside that refers into the region */
+static u64 pinacc = ~0ULL, rthr = NUR, hw = TB, pp = PB; static u32 fl[40];
+typedef struct { u32 o, t; } Rem; static Rem *const rs = (Rem *)SB; static u64 rsn, rsb;                     /* recorded older containers and their type */
+typedef struct { u32 o, b; } Own; static Own *const pl = (Own *)(SB + (1ULL << 30)); static u64 pln, plb;     /* P buffers of containers that are young for some region */
+typedef struct { u64 rm, pin, acc, rsb, thr, plb; } Reg;
+COLD static void heap(void) { sys(MMAP, TB, SE - TB, 3, 0x4032, -1, 0); }
 COLD static void huge(u64 p, u64 n) { u64 a = (p + 4095) & ~4095ULL; sys(MADVISE, a, (p + n - a) & ~4095ULL, 14, 0, 0, 0); }
 HOT u64 talloc(u64 n) { u64 p = (hp + 7) & ~7ULL; hp = p + ((n + 7) & ~7ULL); if (__builtin_expect(n >= 8 << 20, 0)) { if (hp > PB - 65536) rt_trap(3); huge(p, n); } return p; }
 u64 rt_new(u64 n) { return talloc(n); }
 HOT int cls(u64 n) { return n <= 16 ? 4 : 64 - __builtin_clzll(n - 1); }
 static u64 palloc(u64 n) { int c = cls(n); u32 h = fl[c]; if (h) { fl[c] = *(u32 *)A(h); return (u64)A(h); } u64 p = (pp + 7) & ~7ULL; pp = p + ((n + 7) & ~7ULL); if (n >= 8 << 20) huge(p, n); return p; }
-/* region end: forget the iteration's memory unless something older points into it */
-HOT int inT(u64 p) { return p - rt_r0 < PB - rt_r0 && rt_r0 != ~0ULL; }   /* allocated inside any active region */
-NI void rt_pin(u32 o, u32 v) { u64 a = (u64)o << 3, b = (u64)v << 3; if (b > a && b >= rt_r0 && a < rt_pinlo) rt_pinlo = a; }
-NI void rt_pinat(u32 v, u64 lim) { u64 b = (u64)v << 3; if (b >= rt_r0 && lim < rt_pinlo) rt_pinlo = lim; }
-NI u64 rt_keep(u64 s) { u8 *p = SP(s); u64 n = SN(s); if (!n || !inT((u64)p) && !INWIN(p)) return s; u64 q = pp; if (n >= 8 << 20) huge(q, n); pp += n; memcpy((u8 *)q, p, n); return MK(q, n); }   /* young string into older place */
+static void pfree(u64 p, u64 b) { if (p >= PB && b >= 16) { int k = 63 - __builtin_clzll(b); *(u32 *)p = fl[k]; fl[k] = p >> 3; } }
+static void owns(u32 o, u64 p) { if ((u64)o << 3 >= rt_r0 && p >= PB) pl[pln++] = (Own){o, p >> 3}; }
+HOT int inT(u64 p) { return p - rt_r0 < PB - rt_r0 && rt_r0 != ~0ULL; }                                        /* allocated inside any active region */
 HOT void hiwater(void) { if (hp > hw) hw = hp; }
-/* stores into containers: only an object older than the region needs the check */
-#define INL __attribute__((always_inline))
-INL void rt_pinin(u32 o, u32 v) { if (__builtin_expect((u64)o << 3 < rt_rm, 0)) rt_pin(o, v); }
-NI u64 rt_win(u64 s) { u64 n = SN(s), q = hp; hp += n; memcpy((u8 *)q, SP(s), n); return MK(q, n); }                        /* out of the window into the region */
+/* barriers: variable or container outside the region receives something from inside */
+NI void rt_pin(u32 o, u32 v, u32 t) { u64 a = (u64)o << 3, b = (u64)v << 3; if (b > a && b >= rt_r0 && b < PB) { for (u64 i = rsn, k = 0; i > rsb && k < 8; k++) if (rs[--i].o == o) return; rs[rsn++] = (Rem){o, t}; } }
+INL void rt_pinin(u32 o, u32 v, u32 t) { if (__builtin_expect((u64)o << 3 < rt_rm, 0)) rt_pin(o, v, t); }
+INL void rt_pinat(u64 b, u64 lim) { if (b >= rt_r0 && b < PB && lim < rt_pin1) rt_pin1 = lim; }
+NI u64 rt_keep(u64 s) { u8 *p = SP(s); u64 n = SN(s); if (!n || !inT((u64)p) && !INWIN(p)) return s; u64 q = pp; if (n >= 8 << 20) huge(q, n); pp += n; memcpy((u8 *)q, p, n); return MK(q, n); }
+NI u64 rt_win(u64 s) { u64 n = SN(s), q = hp; hp += n; memcpy((u8 *)q, SP(s), n); return MK(q, n); }                        /* out of the input window */
 INL u64 rt_own(u64 s) { return INWIN(SP(s)) ? rt_win(s) : s; }
 INL u64 rt_kin(u32 o, u64 s) { return __builtin_expect((u64)o << 3 < rt_rm, 0) ? rt_keep(s) : rt_own(s); }
-INL void rt_reset(void) { if (__builtin_expect(rt_pinlo < rt_rm, 0)) { rt_rm = hp; return; } hiwater(); hp = rt_rm; }
-INL u64 rt_enter(void) { u64 r = rt_rm; rt_rm = hp; if (rt_r0 == ~0ULL) rt_r0 = hp; return r; }
-void rt_leave(u64 rm, u64 r0) { rt_rm = rm; rt_r0 = r0; if (rt_pinlo >= rm || r0 == ~0ULL) rt_pinlo = ~0ULL; }
+NI void rt_enter(Reg *s) { *s = (Reg){rt_rm, rt_pin1, pinacc, rsb, rthr, plb}; rt_rm = hp; if (rt_r0 == ~0ULL) rt_r0 = hp; rt_pin1 = pinacc = ~0ULL; rsb = rsn; plb = pln; rthr = NUR; }
+NI void rt_leave(Reg *s) { u64 o = s->rm, p = rt_pin1 < pinacc ? rt_pin1 : pinacc; rt_rm = o; rthr = s->thr; plb = s->plb; if (!o) { rt_r0 = rt_pin1 = pinacc = ~0ULL; rsn = rsb = pln = plb = 0; return; }
+  u64 j = rsb; for (u64 i = rsb; i < rsn; i++) if ((u64)rs[i].o << 3 < o) rs[j++] = rs[i]; rsn = j; rsb = s->rsb; pinacc = s->acc; if (p >= o) p = ~0ULL; rt_pin1 = p < s->pin ? p : s->pin; }
+static struct { u64 end, lim; } ap[4]; static u32 apn;                                                        /* strings being appended to: end of text, end of reserved space */
+NI static int iterslow(void) { if (rt_pin1 >= rt_rm && rsn == rsb) { u64 k = plb; for (u64 i = plb; i < pln; i++) { u32 *h = (u32 *)A(pl[i].o); if ((u64)pl[i].o << 3 < rt_rm) { if (~pl[i].b) pl[k++] = pl[i]; } else if (h[0] == pl[i].b) pfree((u64)h[0] << 3, (u64)h[2] * h[3]); } pln = plb = k; for (int i = 0; i < 4; i++) ap[i].end = 0; hiwater(); hp = rt_rm; return 0; } return hp - rt_rm > rthr; }
+/* end of an iteration: 1 = the compiler shall run a collection with the region's live variables */
+INL _Bool rt_iter(void) { if (__builtin_expect(rt_pin1 >= rt_rm && rsn == rsb && pln == plb, 1)) { hiwater(); hp = rt_rm; return 0; } return iterslow(); }
+_Bool rt_big(void) { return hp - rt_rm > rthr; }
 
-/* ---- lists: header {data, len, cap, cols}, data is a separate buffer */
+/* ---- collector.  Type table: kind, size, number of references, then (offset, type) pairs.  kind 1 string, 2 struct, 3 list, 4 map, 5 matrix */
+extern const u32 rt_types[]; extern const u32 rt_typeix[];
+static u64 gtop, gto, gdelta, gscan, wn; static u64 *gmark; static Rem *const wl = (Rem *)(SB + (3ULL << 30));
+#define YOUNG(p) ((p) - rt_rm < gtop - rt_rm)
+HOT u64 gput(u64 from, u64 n) { u64 q = gto; memcpy((u8 *)(q + gdelta), (u8 *)from, n); gto = q + n; return q; }
+static u64 gstr(u64 s) { u64 p = (u64)SP(s), n = SN(s); if (!n || !YOUNG(p) && !INWIN(p)) return s; return MK(gput(p, n), n); }
+static u32 gref(u32 h, u32 t) { u64 a = (u64)h << 3; if (!YOUNG(a)) return h; u64 i = (a - rt_rm) >> 3; if (gmark[i >> 6] >> (i & 63) & 1) return *(u32 *)a;
+  const u32 *d = rt_types + rt_typeix[t]; gto = (gto + 7) & ~7ULL; u64 q = gput(a, d[0] == 2 ? d[1] : 16);
+  if (d[0] != 2) { u32 *o = (u32 *)a, *n = (u32 *)(q + gdelta); u64 b = (u64)o[0] << 3; if (YOUNG(b)) { u64 z = d[0] == 4 ? ((u64)o[2] + 2) * d[1] : (u64)o[1] * (d[0] == 5 ? o[3] : 1) * d[1]; if (!o[2]) z = 0; n[0] = gput(b, z) >> 3; if (d[0] == 3) n[2] = o[1]; gto = (gto + 7) & ~7ULL; } }
+  gmark[i >> 6] |= 1ULL << (i & 63); *(u32 *)a = q >> 3; if (d[2]) wl[wn++] = (Rem){q >> 3, t}; return q >> 3; }
+static void gslots(u8 *p, const u32 *d) { for (u32 i = 0; i < d[2]; i++) { u8 *f = p + d[3 + 2 * i]; u32 t = d[4 + 2 * i]; if (t == 1) *(u64 *)f = gstr(*(u64 *)f); else *(u32 *)f = gref(*(u32 *)f, t); } }
+static void gobj(u64 a, u32 t) { const u32 *d = rt_types + rt_typeix[t]; if (d[0] == 2) { gslots((u8 *)a, d); gscan += d[1]; return; } u32 *h = (u32 *)a; u64 b = (u64)h[0] << 3; if (b >= rt_rm && b < rt_rm + (gto - rt_rm)) b += (u64)a >= gtop ? gdelta : 0; if (!h[2]) return;
+  u64 n = d[0] == 4 ? (u64)h[2] + 2 : (u64)h[1] * (d[0] == 5 ? h[3] : 1); gscan += n * d[1]; for (u64 i = 0; i < n; i++) gslots((u8 *)b + i * d[1], d); }
+NI void rt_cbegin(void) { gtop = (hp + 15) & ~15ULL; gto = rt_rm; gdelta = gtop - rt_rm; gmark = (u64 *)(SB + (5ULL << 30)); memset(gmark, 0, ((gtop - rt_rm) >> 9) * 8 + 8); wn = gscan = 0; }
+NI u64 rt_croot(u64 v, u32 t) { return t == 1 ? gstr(v) : gref(v, t); }
+NI void rt_cend(void) { u64 rn = rsn - rsb, hm = rn < 2 ? 1 : (2ULL << (64 - __builtin_clzll(rn))) - 1; u32 *hs = (u32 *)(SB + (6ULL << 30)); memset(hs, 0, (hm + 1) * 4);      /* every recorded container exactly once: its references are updated in place */
+  for (u64 i = rsb; i < rsn; i++) { u32 o = rs[i].o; if (YOUNG((u64)o << 3)) continue; u64 j = o * 0x9E3779B1u & hm; while (hs[j] && hs[j] != o) j = (j + 1) & hm; if (hs[j]) continue; hs[j] = o; gobj((u64)o << 3, rs[i].t); }
+  while (wn) { wn--; Rem r = wl[wn]; gobj(((u64)r.o << 3) + gdelta, r.t); }
+  u64 k = plb; for (u64 i = plb; i < pln; i++) { u64 a = (u64)pl[i].o << 3; if (YOUNG(a)) { u64 j = (a - rt_rm) >> 3; if (gmark[j >> 6] >> (j & 63) & 1) { pl[k++] = (Own){*(u32 *)a, pl[i].b}; } else { u32 *h = (u32 *)a; if (h[0] == pl[i].b) pfree((u64)h[0] << 3, (u64)h[2] * h[3]); } } else pl[k++] = pl[i]; } pln = k;
+  u64 n = gto - rt_rm; memmove((u8 *)rt_rm, (u8 *)rt_rm + gdelta, n); if (gto + gdelta > hw) hw = gto + gdelta; hp = gto; rthr = 2 * n + gscan < NUR ? NUR : 2 * n + gscan; for (int i = 0; i < 4; i++) ap[i].end = 0;
+  if (rsn > rsb) { rt_rm = hp; if (rt_pin1 < pinacc) pinacc = rt_pin1; rt_pin1 = ~0ULL; rsb = rsn; plb = pln; } }
+
+/* ---- lists: header {data, len, cap, columns of a matrix or element size of a grown list}, data is a separate buffer */
 typedef struct { u32 d, n, c, m; } L;
 #define LH(h) ((L *)A(h))
 u32 rt_list(u64 n, u64 es) { if (n >> 32) rt_trap(3); u64 p = talloc(16 + n * es); L *l = (L *)p; l->d = (p + 16) >> 3; l->n = l->c = n; l->m = 0; return p >> 3; }
 u32 rt_zeros(i64 n, u64 es) { if (n < 0) n = 0; u64 p0 = hp; u32 h = rt_list(n, es); if (p0 < hw) memset(A(LH(h)->d), 0, n * es); return h; }
 u32 rt_matrix(i64 r, i64 c, u64 es) { if (r < 0) r = 0; if (c < 0) c = 0; u32 h = rt_list(r * c, es); LH(h)->n = r; LH(h)->m = c; return h; }
-NI void rt_grow(u32 h, u64 need, u64 es) {
+__attribute__((aligned(16))) const u32 rt_empty[4] = {0};              /* what a missing list or map reads as */
+NI void rt_grow(u32 h, u64 need, u64 es) { if (A(h) == (u8 *)rt_empty) rt_trap(4);
   L *l = LH(h); u64 cap = l->c, nc = cap * 2 < need ? need : cap * 2; if (nc < 4) nc = 4; u64 old = (u64)l->d << 3, end = old + ((cap * es + 7) & ~7ULL); if (nc >> 32) rt_trap(3);
   if (cap && end == hp && (u64)h << 3 >= rt_rm && old >= TB && old < PB) { nc = (nc * es + 7) / 8 * 8 / es; hp = old + ((nc * es + 7) & ~7ULL); l->c = nc; return; }   /* last object: extend in place */
-  if (cap && end == pp) { pp = old + ((nc * es + 7) & ~7ULL); l->c = nc; if (nc * es >= 16 << 20 && cap * es < 16 << 20) huge(old, PE - old > 1ULL << 30 ? 1ULL << 30 : PE - old); return; }
+  if (cap && end == pp) { pp = old + ((nc * es + 7) & ~7ULL); l->c = nc; if (nc * es >= 16 << 20 && cap * es < 16 << 20) huge(old, 1ULL << 30); return; }
   u64 b = nc * es, c = cls(b); int young = (u64)h << 3 >= rt_rm && rt_rm; b = 1ULL << c; nc = b / es;
-  u64 p = young ? talloc(b) : palloc(b); memcpy((u8 *)p, (u8 *)old, l->n * es);
-  if (cap && !young && old >= PB && cap * es >= 16) { int k = 63 - __builtin_clzll(cap * es + 7); *(u32 *)old = fl[k]; fl[k] = old >> 3; }
-  l->d = p >> 3; l->c = nc; }
+  u64 p = young ? talloc(b) : palloc(b); memcpy((u8 *)p, (u8 *)old, l->n * es); if (cap && !young) pfree(old, cap * es);
+  l->d = p >> 3; l->c = nc; l->m = es; if (!young) owns(h, p); }
 void rt_resize(u32 h, i64 n, u64 es) { L *l = LH(h); if (n < 0) rt_trap(3); if (n > l->c) rt_grow(h, n, es); if (n > l->n) memset(A(l->d) + l->n * es, 0, (n - l->n) * es); l->n = n; }
 u32 rt_sub(u32 h, i64 a, i64 b, u64 es, i64 line) { L *l = LH(h); if (a < 0) a += l->n; if (b < 0) b += l->n; if (b > l->n) b = l->n; if (a < 0) a = 0; (void)line; i64 n = b > a ? b - a : 0; u32 r = rt_list(n, es); memcpy(A(LH(r)->d), A(l->d) + a * es, n * es); return r; }
 void rt_extend(u32 h, u32 g, u64 es) { L *l = LH(h), *m = LH(g); u64 k = m->n; if (l->n + k > l->c) rt_grow(h, l->n + k, es); memcpy(A(l->d) + l->n * es, A(m->d), k * es); l->n += k; }
@@ -152,10 +191,11 @@ HOT void align(void) { hp = (hp + 7) & ~7ULL; }
 u64 rt_cat(u64 a, u64 b) { u64 n = SN(a), m = SN(b); if (!n) return b; if (!m) return a; if ((n + m) >> 29) rt_trap(3); u64 e = (u64)SP(a) + n;
   if (e == hp && e > TB && (u64)SP(a) >= rt_rm) { newstr(m); copy((u8 *)e, SP(b), m); return MK(SP(a), n + m); }
   u64 p = newstr(n + m); copy((u8 *)p, SP(a), n); copy((u8 *)p + n, SP(b), m); return MK(p, n + m); }
-/* s += t for a variable that outlives the region: grows in place at the end of P */
+/* s += t: reserve space so that repeated appends are linear */
 u64 rt_app(u64 a, u64 b) { u64 n = SN(a), m = SN(b); if (!m) return a; if ((n + m) >> 29) rt_trap(3); u64 e = (u64)SP(a) + n;
-  if (e != pp || e < PB) { u64 p = pp; copy((u8 *)p, SP(a), n); a = MK(p, n); e = p + n; }
-  copy((u8 *)e, SP(b), m); pp = e + m; return MK(SP(a), n + m); }
+  for (int i = 0; i < 4; i++) if (ap[i].end == e && n) { if (e + m <= ap[i].lim) { copy((u8 *)e, SP(b), m); ap[i].end = e + m; return MK(SP(a), n + m); } if (ap[i].lim == hp) { hp = ap[i].lim = e + 2 * m + n / 2; copy((u8 *)e, SP(b), m); ap[i].end = e + m; return MK(SP(a), n + m); } }
+  u64 c = (n + m) * 2 < 32 ? 32 : (n + m) * 2, p = newstr(c); if (rt_rm) pl[pln++] = (Own){TB >> 3, ~0u};      /* a reset must forget the reserve */
+  copy((u8 *)p, SP(a), n); copy((u8 *)p + n, SP(b), m); ap[apn & 3].end = p + n + m; ap[apn++ & 3].lim = p + c; return MK(p, n + m); }
 _Bool rt_seq(u64 a, u64 b) { if (a == b) return 1; u64 n = SN(a); if (n != SN(b)) return 0; const u8 *p = SP(a), *q = SP(b); while (n >= 8) { if (*(const u64 *)p != *(const u64 *)q) return 0; p += 8; q += 8; n -= 8; } while (n--) if (*p++ != *q++) return 0; return 1; }
 i64 rt_scmp(u64 a, u64 b) { u64 n = SN(a), m = SN(b); int c = memcmp(SP(a), SP(b), n < m ? n : m); return c ? c : (i64)n - (i64)m; }
 u64 rt_ssub(u64 s, i64 a, i64 b, i64 line) { i64 n = SN(s); if (a < 0) a += n; if (b < 0) b += n; if (b > n) b = n; if (a < 0) a = 0; (void)line; return b > a ? MK(SP(s) + a, b - a) : 0; }
@@ -234,9 +274,10 @@ void rt_fix(double x, i64 p, i64 width) { if (__builtin_expect(x - x != 0, 0)) {
   else fixbig(x, p);
   if (width) { u64 s = rt_send(); rt_strw(s, width, 0); } }
 
-/* ---- maps: dense entries in insertion order plus a table of 32 bit slots {hash tag, entry number} */
-typedef struct { u32 slots, ents, n, cap, mask, pad; } M;
+/* ---- maps: open addressing, entries {key, value} inline, an all zero key marks a free slot; slot number mask+1 holds the real zero key */
+typedef struct { u32 d, n, mask, z; } M;                             /* z: entry size in bytes; the top bit of n says that the zero key exists */
 #define MH(h) ((M *)A(h))
+#define Z0 0x80000000u
 HOT u64 mix(u64 a, u64 b) { __uint128_t r = (__uint128_t)a * b; return (u64)r ^ (u64)(r >> 64); }
 HOT u64 ld(const u8 *p, u64 n) { if (n >= 8) return *(const u64 *)p; u64 v = 0; if (n >= 4) { u32 a = *(const u32 *)p, b = *(const u32 *)(p + n - 4); return (u64)a << 32 | b; } if (n) v = p[0] | (u64)p[n >> 1] << 8 | (u64)p[n - 1] << 16; return v; }
 HOT u64 hstr(u64 s) { const u8 *p = SP(s); u64 n = SN(s), h = n * 0x9E3779B97F4A7C15ULL; while (n > 16) { h = mix(h ^ *(const u64 *)p, 0xA0761D6478BD642FULL ^ *(const u64 *)(p + 8)); p += 16; n -= 16; } if (n > 8) return mix(h ^ *(const u64 *)p, 0xE7037ED1A0B428DBULL ^ *(const u64 *)(p + n - 8)); return mix(h ^ ld(p, n), 0xE7037ED1A0B428DBULL); }
@@ -244,31 +285,31 @@ HOT u64 hstr(u64 s) { const u8 *p = SP(s); u64 n = SN(s), h = n * 0x9E3779B97F4A
 HOT u64 hkey(u64 k, int kind) { if (kind == 0) return mix(k ^ 0xA0761D6478BD642FULL, 0xE7037ED1A0B428DBULL); if (kind == 1) return hstr(k); u64 h = 0x9E3779B97F4A7C15ULL; const u64 *p = (const u64 *)k; for (int i = 0; i < kind - 1; i++) h = mix(h ^ p[i], 0xE7037ED1A0B428DBULL); return h; }
 HOT int same(const u64 *e, u64 k, int kind) { if (kind == 0) return *e == k; if (kind == 1) return rt_seq(*e, k); const u64 *p = (const u64 *)k; for (int i = 0; i < kind - 1; i++) if (e[i] != p[i]) return 0; return 1; }
 #define KW(kind) ((kind) < 2 ? 1 : (kind) - 1)
-u32 rt_map(void) { u64 p = talloc(24); M *m = (M *)p; m->slots = m->ents = m->n = m->cap = m->mask = 0; return p >> 3; }
-HOT u64 mfind(const M *m, u64 k, u64 h, int kind, u64 es) { if (!m->n) return 0; u32 mask = m->mask, t = (u32)h & ~mask, *sl = (u32 *)A(m->slots); u64 *en = (u64 *)A(m->ents);
-  for (u32 i = h >> 32 & mask;; i = (i + 1) & mask) { u32 s = sl[i]; if (!s) return 0; if (!((s ^ t) & ~mask)) { u64 *e = en + ((s & mask) - 1) * es; if (LIKELY(same(e, k, kind))) return (u64)e; } } }
-HOT void minsert(const M *m, u64 h, u32 idx) { u32 mask = m->mask, *sl = (u32 *)A(m->slots), i = h >> 32 & mask; while (sl[i]) i = (i + 1) & mask; sl[i] = ((u32)h & ~mask) | (idx + 1); }
-static u64 balloc(u32 h, u64 b) { return ((u64)h << 3 >= rt_rm && rt_rm) ? talloc(b) : palloc(b); }
-static void pfree(u64 p, u64 b) { if (p >= PB && b >= 16) { int k = 63 - __builtin_clzll(b); *(u32 *)p = fl[k]; fl[k] = p >> 3; } }
-NI static void mgrow(u32 h, int kind, u64 es) { M *m = MH(h); u32 oc = m->cap, nc = oc ? oc * 2 : 6; u64 b = (u64)nc * es * 8; int k = cls(b); if (oc) nc = (1ULL << k) / (es * 8), b = 1ULL << k;
-  u64 p = balloc(h, b); memcpy((u8 *)p, A(m->ents), (u64)m->n * es * 8); if (oc) pfree((u64)m->ents << 3, (u64)oc * es * 8); m->ents = p >> 3; m->cap = nc;
-  u32 ns = m->mask ? m->mask + 1 : 8; if (nc > ns / 4 * 3) { if (m->mask) pfree((u64)m->slots << 3, (u64)ns * 4); while (nc > ns / 4 * 3) ns *= 2; if (ns > 8) while (nc > ns / 4 * 3) ns *= 2; }
-  if (!m->mask || ns != m->mask + 1) { p = balloc(h, (u64)ns * 4); memset((u8 *)p, 0, (u64)ns * 4); m->slots = p >> 3; m->mask = ns - 1; u64 *en = (u64 *)A(m->ents); for (u32 i = 0; i < m->n; i++) minsert(m, hkey(kind < 2 ? en[i * es] : (u64)(en + i * es), kind), i); } }
+HOT int isz(const u64 *k, int kind) { u64 x = 0; for (int i = 0; i < KW(kind); i++) x |= k[i]; return !x; }
+HOT u64 kfirst(u64 k, int kind) { return kind == 0 ? !k : kind == 1 ? !SN(k) : isz((const u64 *)k, kind); }
+u32 rt_map(void) { u64 p = talloc(16); M *m = (M *)p; m->d = m->n = m->mask = m->z = 0; return p >> 3; }
+#define SLOT(m, i) ((u64 *)(A((m)->d) + (u64)(i) * (es * 8)))
+HOT u64 *mfind(const M *m, u64 k, u64 h, int kind, u64 es) { for (u32 i = h & m->mask;; i = (i + 1) & m->mask) { u64 *e = SLOT(m, i); if (LIKELY(same(e, k, kind))) return e; if (isz(e, kind)) return 0; } }
+NI static void mgrow(u32 h, int kind, u64 es) { M *m = MH(h), o = *m; u32 on = o.d ? o.mask + 1 : 0, nn = on ? on * 2 : 8; u64 b = ((u64)nn + 1) * es * 8; int young = (u64)h << 3 >= rt_rm && rt_rm; u64 p = young ? talloc(b) : palloc(b);
+  if (young ? p < hw : 1) memset((u8 *)p, 0, b); m->d = p >> 3; m->mask = nn - 1; m->z = es * 8; if (on) { for (u32 i = 0; i < on; i++) { u64 *e = SLOT(&o, i); if (isz(e, kind)) continue; u32 j = hkey(kind < 2 ? *e : (u64)e, kind) & m->mask; u64 *q; while (!isz(q = SLOT(m, j), kind)) j = (j + 1) & m->mask; for (u64 a = 0; a < es; a++) q[a] = e[a]; }
+    u64 *e = SLOT(&o, on), *q = SLOT(m, nn); for (u64 a = 0; a < es; a++) q[a] = e[a]; if (!young) pfree((u64)o.d << 3, ((u64)on + 1) * es * 8); } if (!young) owns(h, p); }
 static const u64 none[16];
+#define ZERO(k) __builtin_expect(kfirst(k, kind), 0)
 /* address of the value, or of zeros when the key is missing */
-u64 rt_mget(u32 h, u64 k, i64 kind, i64 es) { M *m = MH(h); u64 e = mfind(m, k, hkey(k, kind), kind, es); return e ? e + 8 * KW(kind) : (u64)none; }
-_Bool rt_mhas(u32 h, u64 k, i64 kind, i64 es) { return mfind(MH(h), k, hkey(k, kind), kind, es) != 0; }
+u64 rt_mget(u32 h, u64 k, i64 kind, i64 es) { M *m = MH(h); if (!m->n) return (u64)none; u64 *e = ZERO(k) ? SLOT(m, m->mask + 1) : mfind(m, k, hkey(k, kind), kind, es); return e ? (u64)(e + KW(kind)) : (u64)none; }
+_Bool rt_mhas(u32 h, u64 k, i64 kind, i64 es) { M *m = MH(h); return m->n && (ZERO(k) ? (m->n & Z0) != 0 : mfind(m, k, hkey(k, kind), kind, es) != 0); }
 /* address of the value, inserting a zero value first when the key is missing */
-u64 rt_mref(u32 h, u64 k, i64 kind, i64 es) { M *m = MH(h); u64 hs = hkey(k, kind), e = mfind(m, k, hs, kind, es); if (LIKELY(e)) return e + 8 * KW(kind);
-  if (m->n == m->cap) mgrow(h, kind, es); u64 *p = (u64 *)A(m->ents) + m->n * es; if (kind < 2) p[0] = kind == 1 ? rt_kin(h, k) : k; else for (int i = 0; i < kind - 1; i++) p[i] = ((u64 *)k)[i];
-  for (i64 i = KW(kind); i < es; i++) p[i] = 0; minsert(m, hs, m->n++); return (u64)(p + KW(kind)); }
-void rt_mdel(u32 h, u64 k, i64 kind, i64 es) { M *m = MH(h); u64 e = mfind(m, k, hkey(k, kind), kind, es); if (!e) return; u64 *en = (u64 *)A(m->ents); u32 x = ((u64 *)e - en) / es, mask = m->mask, *sl = (u32 *)A(m->slots), last = m->n - 1;
-#define HK(i) hkey(kind < 2 ? en[(u64)(i) * es] : (u64)(en + (u64)(i) * es), kind)
-  u32 i = HK(x) >> 32 & mask; while ((sl[i] & mask) != x + 1 ) i = (i + 1) & mask;
-  for (u32 j = i;;) { j = (j + 1) & mask; if (!sl[j]) break; u32 home = HK((sl[j] & mask) - 1) >> 32 & mask; if (((j - home) & mask) >= ((j - i) & mask)) sl[i] = sl[j], i = j; } sl[i] = 0;
-  if (x != last) { u32 q = HK(last) >> 32 & mask; while ((sl[q] & mask) != last + 1) q = (q + 1) & mask; sl[q] = (sl[q] & ~mask) | (x + 1); for (i64 a = 0; a < es; a++) en[x * es + a] = en[last * es + a]; } m->n--; }
-void rt_mclear(u32 h) { M *m = MH(h); m->n = 0; if (m->mask) memset(A(m->slots), 0, ((u64)m->mask + 1) * 4); }
-u32 rt_mcopy(u32 h, i64 es) { M *m = MH(h); u32 g = rt_map(); M *q = MH(g); *q = *m; if (m->mask) { u64 b = (u64)m->cap * es * 8; u64 p = talloc(b); memcpy((u8 *)p, A(m->ents), (u64)m->n * es * 8); q->ents = p >> 3; b = ((u64)m->mask + 1) * 4; p = talloc(b); memcpy((u8 *)p, A(m->slots), b); q->slots = p >> 3; } return g; }
+u64 rt_mref(u32 h, u64 k, i64 kind, i64 es) { M *m = MH(h); if (m == (M *)rt_empty) rt_trap(4); if (!m->d) mgrow(h, kind, es); if (ZERO(k)) { if (!(m->n & Z0)) m->n += Z0 + 1; return (u64)(SLOT(m, m->mask + 1) + KW(kind)); }
+  u64 hs = hkey(k, kind); u32 i = hs & m->mask; for (;; i = (i + 1) & m->mask) { u64 *e = SLOT(m, i); if (LIKELY(same(e, k, kind))) return (u64)(e + KW(kind)); if (isz(e, kind)) break; }
+  if ((m->n & ~Z0) >= (m->mask + 1) / 4 * 3) { mgrow(h, kind, es); i = hs & m->mask; while (!isz(SLOT(m, i), kind)) i = (i + 1) & m->mask; }
+  u64 *e = SLOT(m, i); if (kind < 2) *e = kind == 1 ? rt_kin(h, k) : k; else for (int a = 0; a < kind - 1; a++) e[a] = ((u64 *)k)[a]; m->n++; return (u64)(e + KW(kind)); }
+void rt_mdel(u32 h, u64 k, i64 kind, i64 es) { M *m = MH(h); if (!m->n) return; u64 *e; if (ZERO(k)) { if (m->n & Z0) { e = SLOT(m, m->mask + 1); for (i64 a = 0; a < es; a++) e[a] = 0; m->n -= Z0 + 1; } return; } e = mfind(m, k, hkey(k, kind), kind, es); if (!e) return;
+  u32 i = ((u8 *)e - A(m->d)) / (es * 8); for (u32 j = i;;) { j = (j + 1) & m->mask; u64 *q = SLOT(m, j); if (isz(q, kind)) break; u32 home = hkey(kind < 2 ? *q : (u64)q, kind) & m->mask; if (((j - home) & m->mask) >= ((j - i) & m->mask)) { u64 *t = SLOT(m, i); for (i64 a = 0; a < es; a++) t[a] = q[a]; i = j; } }
+  e = SLOT(m, i); for (i64 a = 0; a < es; a++) e[a] = 0; m->n--; }
+/* iteration: first occupied slot at or after i, or -1 */
+i64 rt_mnext(u32 h, i64 i, i64 kind, i64 es) { M *m = MH(h); if (!m->d) return -1; for (; i <= m->mask; i++) if (!isz(SLOT(m, i), kind)) return i; return i == (i64)m->mask + 1 && m->n & Z0 ? i : -1; }
+void rt_mclear(u32 h) { M *m = MH(h); m->n = 0; if (m->d) memset(A(m->d), 0, ((u64)m->mask + 2) * m->z); }
+u32 rt_mcopy(u32 h, i64 es) { M *m = MH(h); u32 g = rt_map(); M *q = MH(g); *q = *m; if (m->d) { u64 b = ((u64)m->mask + 2) * es * 8, p = talloc(b); memcpy((u8 *)p, A(m->d), b); q->d = p >> 3; } return g; }
 
 /* ---- sorting: stable radix sort of (key, number) pairs; string keys use an 8 byte prefix and settle ties by comparison */
 typedef struct { u64 k; u32 i; } KI;

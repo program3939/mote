@@ -1,0 +1,33 @@
+s=42
+rnd()=
+ global s
+ s=(s*3877+29573)%139968
+ s
+fasta(h,n,f,c)=
+ h
+ q=[]
+ t=0
+ for x in f:
+  t+=x
+  q+=floor(t*139968)
+ b=u8[60]
+ while n>0:
+  m=min(60,n)
+  for i<m:
+   r=rnd()
+   k=0
+   while q[k]<r: k+=1
+   b[i]=c[k]
+  bytes b[:m]
+  n-=m
+n=arg
+a="GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGGGAGGCCGAGGCGGGCGGATCACCTGAGGTCAGGAGTTCGAGACCAGCCTGGCCAACATGGTGAAACCCCGTCTCTACTAAAAATACAAAAATTAGCCGGGCGTGGTGGCGCGCGCCTGTAATCCCAGCTACTCGGGAGGCTGAGGCAGGAGAATCGCTTGAACCCGGGAGGCGGAGGTTGCAGTGAGCCGAGATCGCGCCACTGCACTCCAGCCTGGGCGACAGAGCGAGACTCCGTCTCAAAAA"
+">ONE Homo sapiens alu"
+b=a*(60//len a+2)
+i=0
+while i<n*2:
+ j=i%len a
+ b[j:j+min(60,n*2-i)]
+ i+=60
+fasta(">TWO IUB ambiguity codes",n*3,[.27,.12,.12,.27,.02,.02,.02,.02,.02,.02,.02,.02,.02,.02,.02],"acgtBDHKMNRSVWY")
+fasta(">THREE Homo sapiens frequency",n*5,[.3029549426680,.1979883004921,.1975473066391,.3015094502008],"acgt")

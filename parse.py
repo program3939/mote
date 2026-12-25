@@ -11,7 +11,7 @@ class N:
 
 QUANT = {'sum', 'prod', 'max', 'min', 'count', 'any', 'all', 'argmax', 'argmin', 'sort'}
 KEY = {'for', 'while', 'if', 'elif', 'else', 'in', 'by', 'and', 'or', 'not', 'return', 'break', 'continue', 'struct', 'use', 'nil', 'global', 'pass'} | (QUANT - {'sort'})
-PREFIX = {'len', 'sqrt', 'abs', 'int', 'float', 'str', 'floor', 'ceil', 'chr', 'sort', 'rev', 'ones', 'exp', 'log', 'sin', 'cos', 'tan', 'atan', 'put', 'pop', 'keys', 'vals', 'copy', 'trim', 'upper', 'lower', 'read', 'exit'}
+PREFIX = {'len', 'sqrt', 'abs', 'int', 'float', 'str', 'floor', 'ceil', 'chr', 'sort', 'rev', 'ones', 'exp', 'log', 'sin', 'cos', 'tan', 'atan', 'put', 'pop', 'keys', 'vals', 'copy', 'trim', 'upper', 'lower', 'read', 'exit', 'bytes', 'clear', 'bits'}
 TYPED = {'u8', 'u16', 'i32', 'u32', 'i64', 'f32', 'f64'}
 
 TOK = re.compile(r'''
@@ -116,6 +116,7 @@ class Parser:
     # --- statements
     def program(s):
         out = []
+        s.fnames = s.fnames | {s.t[i][1] for i in range(len(s.t)-1) if s.t[i][0] == 'id' and s.t[i+1][:2] == ('op', '(') and (i == 0 or s.t[i-1][0] in ('NL', 'DEDENT')) and s.fnat(i)}
         for i, t in enumerate(s.t):                       # structs and functions may be used before their definition
             if t[:2] == ('kw', 'struct'): s.structs.setdefault(s.t[i+1][1], None)
         while s.pk()[0] != 'EOF': s.line(out)
@@ -143,6 +144,7 @@ class Parser:
             if r: out.extend(r) if isinstance(r, list) else out.append(r)
             if s.at(';'): s.p += 1; continue
             return out
+    def fnat(s, i): q, s.p = s.p, i; r = s.isfunc(); s.p = q; return r
     def isfunc(s):
         if not (s.isid() and s.at('(', 1)): return False
         d, i = 0, s.p+1
@@ -164,7 +166,7 @@ class Parser:
                 if n in s.used: return None
                 s.used.add(n); f = next((q for q in (os.path.join(s.path, n+'.mo'), os.path.join(os.path.dirname(os.path.realpath(__file__)), 'lib', n+'.mo')) if os.path.exists(q)), None)
                 if not f: s.err(f'module {n} not found')
-                p = Parser(open(f, encoding='utf-8', errors='surrogateescape').read(), s.path, s); return p.program()
+                p = Parser(open(f, encoding='utf-8', errors='surrogateescape').read(), s.path, s); r = p.program(); s.fnames |= p.fnames; return r
             if v == 'struct':
                 s.p += 1; n = s.ident(); f = []
                 while s.isid(): f.append(s.ident()); s.eat(',')
@@ -175,7 +177,7 @@ class Parser:
                 if s.fn: s.fn['global'] |= set(g)
                 return None
             if v == 'while':
-                s.p += 1; c = s.expr(); s.need(':'); return N('while', c, s.suite(), ln=ln)
+                s.p += 1; c = s.cond(); s.need(':'); return N('while', c, s.suite(), ln=ln)
             if v == 'if':
                 s.p += 1; return s.ifrest(ln)
             if v == 'for':
@@ -206,8 +208,9 @@ class Parser:
             if len(e) != 1: s.err('bad target')
             return N('aug', s.target(e[0]), v[:-1], r, ln=ln)
         return N('expr', e, ln=ln)
+    def cond(s): h, s.header = s.header, True; c = s.expr(); s.header = h; return c
     def ifrest(s, ln):
-        c = s.expr(); s.need(':'); a = s.suite(); b = []; q = s.p
+        c = s.cond(); s.need(':'); a = s.suite(); b = []; q = s.p
         if s.pk()[0] == 'NL' and (s.at('else', 1) or s.at('elif', 1)): s.p += 1
         if s.at('elif'): l2 = s.ln(); s.p += 1; b = [s.ifrest(l2)]
         elif s.eat('else'): s.need(':'); b = s.suite()
@@ -266,12 +269,14 @@ class Parser:
         while s.t[i+1][:2] == ('op', ',') and s.t[i+2][0] == 'id': i += 2
         return s.t[i+1][:2] == ('kw', 'in') and (i > s.p+o or not s.known(s.t[i][1]))
     def known(s, n): return n in s.scope or n in s.assigned or s.fn is not None and n in s.gknown or n in s.gknown
-    gknown = gpre = frozenset()
+    gknown = gpre = frozenset(); fnames = set()
     def bind(s, n): u = s.fresh(n); s.scope[n] = u; return u
+    header = False
     def genstart(s):
         if not s.isid(): return False
+        if (s.at('<', 1) or s.at('<=', 1) or s.at('in', 1)) and s.header and (s.known(s.pk()[1]) or s.pk()[1] in s.gpre): return False         # if sum a<5:
         if s.at('<', 1) or s.at('<=', 1) or s.at('in', 1) or s.names_in(): return True
-        n = s.pk()[1]; return (s.isid(1) or s.at(':', 1)) and not s.known(n) and n not in s.gpre and n not in PREFIX
+        n = s.pk()[1]; return n not in s.fnames and (s.isid(1) or s.at(':', 1)) and not s.known(n) and n not in s.gpre and n not in PREFIX
     def hascolon(s):
         d = q = 0; i = s.p
         while True:
@@ -400,7 +405,7 @@ class Parser:
                     s.p -= 1
             if s.at('(') and not (var and s.t[s.p][3]):
                 s.p += 1; return N('call', v, s.args(), ln=ln)
-            if v in PREFIX and not var and s.operand(): return N('call', v, [s.unary()], ln=ln)
+            if (v in PREFIX or v in s.fnames or v in s.structs) and not var and s.operand(): return N('call', v, [s.unary()], ln=ln)
             if v in TYPED and s.at('['):
                 s.p += 1; n = s.expr(); s.need(']'); return N('typed', v, n, ln=ln)
             return N('var', s.scope.get(v, v), ln=ln)
@@ -417,7 +422,7 @@ class Parser:
                 return N('redarr', v, s.unary(), ln=ln)
             if v == 'not': return N('un', 'not', s.unary(), ln=ln)
         if k == 'op' and v == '(':
-            s.p += 1; e = s.args(); return s.tup(e, ln) if e else s.err('empty parentheses')
+            s.p += 1; h, s.header = s.header, False; e = s.args(); s.header = h; return s.tup(e, ln) if e else s.err('empty parentheses')
         if k == 'op' and v == '[':
             s.p += 1
             if s.isid() and s.hascolon(): g, b = s.quant('comp'); s.need(']'); return N('comp', g, b, ln=ln)

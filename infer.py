@@ -32,11 +32,45 @@ I = lambda b: C('i', step(b)); FL = lambda: C('f'); S = lambda: C('S'); V = lamb
 PSEUDO = {'arg': lambda: I(63), 'args': lambda: C('L', a=[S()]), 'input': S, 'lines': lambda: C('L', a=[S()]), 'words': lambda: C('L', a=[S()]), 'ints': lambda: C('L', a=[I(63)]), 'line': S, 'time': FL, 'inf': FL, 'pi': FL}
 MATH = {'sqrt', 'exp', 'log', 'sin', 'cos', 'tan', 'atan', 'atan2', 'pow'}
 
+def split(body, keep, params):
+    """give independent lifetimes of a variable their own names, so that a name can be reused with another type"""
+    order = [n for n in walk(body) if n.k == 'var']; pos = {id(n): i for i, n in enumerate(order)}; refs = {}
+    for n in order: refs.setdefault(n.a[0], []).append(n)
+    cnt = [0]
+    def names(st): return [t for t in st.a[0] if t.k == 'var'] if st.k == 'set' else []
+    def block(b, loops):
+        for i, st in enumerate(b):
+            for t in names(st):
+                v = t.a[0]
+                if v in keep or len(refs.get(v, ())) < 2 or not multi.get(v): continue
+                inside = [n for n in walk(b[i:]) if n.k == 'var' and n.a[0] == v]; rhs = {id(n) for n in walk(st.a[1]) if n.k == 'var'}; ids = {id(n) for n in inside}; p = pos[id(t)]
+                rest = [n for n in refs[v] if id(n) not in ids]
+                if any(pos[id(n)] > p for n in rest) or not rest and not any(id(n) in rhs for n in inside): continue                    # used after this block, or nothing to separate
+                ok = True
+                for lb in loops:                                       # earlier uses in an enclosing loop would see the new value next time round
+                    e = [n for n in walk(lb) if n.k == 'var' and n.a[0] == v and id(n) not in ids]
+                    if e or any(id(n) in rhs for n in inside):
+                        first = next((q for q in lb if isinstance(q, N) and any(n.k == 'var' and n.a[0] == v for n in walk(q))), None)
+                        if not (first is not None and first is not st and any(x.a[0] == v for x in names(first)) and not any(n.k == 'var' and n.a[0] == v for n in walk(first.a[1]))): ok = False
+                if not ok: continue
+                cnt[0] += 1; u = f'{v.split(".")[0]}.s{cnt[0]}'; new = [n for n in inside if id(n) not in rhs]
+                for n in new: n.a = (u,)
+                refs[v] = [n for n in refs[v] if n.a[0] == v]; refs[u] = new; multi[u] = sum(1 for n in new if id(n) in defs)
+            if st.k == 'if': block(st.a[1], loops); block(st.a[2], loops)
+            elif st.k in ('for', 'while'): block(st.a[1], loops+[st.a[1]])
+    defs = {id(t) for n in walk(body) if n.k == 'set' for t in names(n)}; multi = {}
+    for n in order:
+        if id(n) in defs: multi[n.a[0]] = multi.get(n.a[0], 0)+1
+    for v in list(multi): multi[v] = multi[v] > 1 or v in params
+    block(body, [])
+
 class Infer:
     def __init__(s, main, p):
-        s.p = p; s.funcs = p.funcs; s.insts = {k: [] for k in p.funcs}; s.fields = {n: {f: C() for f in fs} for n, fs in p.structs.items()}; s.shared = set(); s.shrinks = False
+        s.p = p; s.funcs = p.funcs; s.insts = {k: [] for k in p.funcs}; s.fields = {n: {f: C() for f in fs} for n, fs in p.structs.items()}; s.shared = set(); s.shrinks = s.guess = s.open = False
         s.main = Inst(dict(name='main', ps=[], body=main, locals=p.assigned, ln=0), 'main'); s.gl = p.assigned
-        for f in list(p.funcs.values()): s.fixtail(f)
+        used = {n.a[0] for f in p.funcs.values() for n in walk(f['body']) if n.k == 'var' and n.a[0] not in f['locals']} | {x for f in p.funcs.values() for n in walk(f['body']) if n.k in ('set', 'aug') for t in (n.a[0] if n.k == 'set' else [n.a[0]]) for x in ([t.a[0]] if t.k == 'var' else []) if x not in f['locals']}
+        split(main, used, [])
+        for f in list(p.funcs.values()): split(f['body'], {n for n in used if n not in f['locals']}, f['ps']); s.fixtail(f)
     def fixtail(s, f):
         """turn the value position of a function body into return statements"""
         def tail(b):
@@ -48,8 +82,10 @@ class Infer:
         f['body'] = tail(f['body'])
     def run(s):
         for s.pas in range(60):
-            s.changed = False; s.inst(s.main)
-            if not s.changed: break
+            s.changed = s.open = False; s.inst(s.main); s.guess = False
+            if not s.changed:
+                if not s.open: break
+                s.guess = True                                    # nothing left to learn: x+=1 on an unknown place means a number
         else: raise Err('internal: type inference did not converge')
         return s
     def bad(s, e, m): raise Err(f'line {e.ln}: {m}')
@@ -149,6 +185,7 @@ class Infer:
                 s.assign(t, c, x)
         elif k == 'aug':
             t, o, v = a; tc = s.t(t); vc = s.t(v); T = F(tc); Q = F(vc)
+            if T.k == 'R' and T.n+'_'+s.OPS.get(o, '') in s.funcs: x.k, x.a = 'set', ([t], [N('bin', o, t, v, ln=x.ln)]); return s.stmt(x)
             if o == '+' and T.k == 'L':
                 if Q.k == 'L' and (F(T.a[0]).k not in REF+('N',) or s.compat(T, Q)): s.unify(T, Q, x); x.a = (t, 'extend', v)
                 else: s.flow(T.a[0], vc, x); x.a = (t, 'push', v)
@@ -157,12 +194,13 @@ class Infer:
                 if o == 'push': s.flow(T.a[0], vc, x)
                 else: s.unify(T, Q, x)
                 return
+            if T.k is None and not s.guess: s.open |= Q.k is not None; return
             if T.k is None and Q.k is not None: r = I(62) if Q.k == 'i' and Q.b <= 16 and o == '+' else I(63) if Q.k == 'i' else vc; T = F(r) if Q.k == 'i' else T
             else: r = s.arith(x, o, tc, vc)
             if o == '+' and F(r).k == 'i' and Q.b <= 16 and T.b < 63: r = I(62)
             s.assign(t, r, x)
         elif k == 'expr':
-            for e in a[0]: s.t(e)
+            for j, e in enumerate(a[0]): a[0][j] = q = s.shown(e); s.t(q)
         elif k == 'if': s.t(a[0]); s.block(a[1]); s.block(a[2])
         elif k == 'while': s.t(a[0]); s.block(a[1])
         elif k == 'for': s.gens(a[0], a[1]); s.block(a[1])
@@ -177,8 +215,13 @@ class Infer:
                 n = g.a[0]
                 for q in walk([body, gs[i+1:]]):
                     if q.k == 'idx' and any(y.k == 'var' and y.a[0] == n for y in q.a[1]) and not any(y.k == 'var' and y.a[0] == n for y in walk(q.a[0])):
-                        d = next(j for j, y in enumerate(q.a[1]) if y.k == 'var' and y.a[0] == n); g.k, g.a = 'rng', (n, N('num', 0), N('dim', q.a[0], d, ln=g.ln), None, False); break
+                        d = next(j for j, y in enumerate(q.a[1]) if y.k == 'var' and y.a[0] == n); bc = F(s.t(q.a[0]))
+                        if bc.k is None: g = None; break
+                        src = N('dim', q.a[0], d, ln=g.ln) if bc.k == 'X' or d == 0 else N('dim', N('idx', q.a[0], q.a[1][:d], ln=g.ln), 0, ln=g.ln)
+                        if d and bc.k != 'X' and any(y.k == 'var' and y.a[0] in {b for h in gs[i+1:] for b in ([h.a[0]] if h.k in ('rng', 'inf') else h.a[0] if h.k == 'each' else [])} for y in walk(q.a[1][:d])): continue
+                        g.k, g.a = 'rng', (n, N('num', 0), src, None, False); break
                 else: s.bad(g, f'cannot infer the range of {n.split(".")[0]}; write {n.split(".")[0]}<n')
+            if g is None: continue
             if g.k == 'if': s.t(g.a[0])
             elif g.k == 'rng':
                 n, lo, hi, st, inc = g.a; L, H = F(s.t(lo)), F(s.t(hi)); T = F(s.t(st)) if st else None
@@ -250,8 +293,10 @@ class Infer:
         if k == 'str': return S()
         if k == 'nil': return C('N')
         if k == 'fmt':
-            for p in a[0]:
-                if not isinstance(p, bytes): s.t(p[0])
+            for j, p in enumerate(a[0]):
+                if not isinstance(p, bytes):
+                    q = s.shown(p[0])
+                    if q is not p[0]: a[0][j] = (q, p[1]); s.t(q)
             return S()
         if k == 'var':
             n = a[0]
@@ -261,6 +306,7 @@ class Infer:
             s.bad(e, f'unknown name {n}')
         if k == 'bin':
             o = a[0]; l = F(s.t(a[1])); r = F(s.t(a[2]))
+            if s.overload(e, o, l, r): return s.ex(e)
             if o in ('and', 'or'): return I(1)
             if o == 'in':
                 if r.k == 'M': s.flow(r.a[0], l, e)
@@ -277,6 +323,7 @@ class Infer:
             return s.arith(e, o, l, r)
         if k == 'un':
             c = F(s.t(a[1]))
+            if a[0] == '-' and c.k == 'R' and c.n+'_sub' in s.funcs: e.k, e.a = 'bin', ('-', N('num', 0, ln=e.ln), a[1]); return s.ex(e)
             if a[0] == 'not': return I(1)
             s.num(e, c); return None if c.k is None else FL() if c.k == 'f' else I(63)
         if k == 'cond': 
@@ -346,6 +393,22 @@ class Infer:
         if k == 'idx': return s.index(e)
         if k == 'call': return s.builtin(e, a[0], a[1])
         s.bad(e, f'expression {k}')
+    OPS = {'+': 'add', '-': 'sub', '*': 'mul', '//': 'div', '/': 'div', '%': 'mod', '**': 'pow'}
+    def overload(s, e, o, l, r):
+        """operators on a struct X call X_add, X_sub, X_mul, X_div, X_mod, X_pow and X_cmp; numbers are converted with X_int"""
+        x = l.n if l.k == 'R' else r.n if r.k == 'R' else None
+        if x is None or l.k in (None, 'N') or r.k in (None, 'N'): return False
+        cmp = o in ('==', '!=', '<', '<=', '>', '>='); f = f'{x}_cmp' if cmp else f'{x}_{s.OPS.get(o)}'
+        if f not in s.funcs: return False
+        a = [q if c.k == 'R' or o == '**' else N('call', f'{x}_int', [q], ln=e.ln) for q, c in ((e.a[1], l), (e.a[2], r))]
+        if cmp: e.a = (o, N('call', f, a, ln=e.ln), N('num', 0, ln=e.ln))
+        else: e.k, e.a = 'call', (f, a)
+        return True
+    def shown(s, x):
+        """expression in printing position: structs with X_str print through it"""
+        c = F(s.t(x))
+        if c.k == 'R' and c.n+'_str' in s.funcs: return N('call', c.n+'_str', [x], ln=x.ln)
+        return x
     def redt(s, e, q, b):
         if b.k is None: return None
         if b.k == 'S' and q in ('max', 'min'): return S()
@@ -362,7 +425,10 @@ class Infer:
         x, ix = e.a
         if x.k == 'idx' and len(ix) == 1 and len(x.a[1]) == 1 and F(s.t(x.a[0])).k == 'X': e.a = (x.a[0], x.a[1]+ix); return s.index(e)
         c = F(s.t(x)); cs = [s.t(i) for i in ix]
-        if c.k is None: return None
+        if c.k is None:
+            s.open = True
+            if not s.guess: return None
+            c.k, c.a = 'M', [C(), C()]; s.changed = True               # m[a][b]=x on a new inner container: a map
         if c.k == 'M':
             if len(ix) == 1: s.flow(c.a[0], cs[0], e)
             else:
@@ -406,7 +472,10 @@ class Infer:
             if n == 2: want('S', 'i'); return I(63)
             return (I(c[0].b) if c[0].k == 'i' else I(63)) if want('ifS') else I(63)
         if f == 'float': want('ifS'); return FL()
-        if f == 'str': want('*'); return S()
+        if f == 'str':
+            want('*')
+            if c[0].k == 'R' and c[0].n+'_str' in s.funcs: e.a = (c[0].n+'_str', args); return s.ex(e)
+            return S()
         if f == 'chr': want('i'); return S()
         if f in ('floor', 'ceil'): return I(63) if want('if') else None
         if f == 'abs': return (FL() if c[0].k == 'f' else I(min(c[0].b, 62))) if want('if') else None

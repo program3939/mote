@@ -19,7 +19,7 @@ VOID = V('V')
 class Gen:
     def __init__(s, inf, opt):
         s.inf, s.o = inf, opt; s.glob = []; s.decl = {}; s.strs = {}; s.funs = []; s.md = []; s.tags = {}; s.heap = False; s.layouts = {}
-        s.md += ['!0 = !{!"mote"}']; s.reach = {}; s.kern = []
+        s.md += ['!0 = !{!"mote"}']; s.reach = {}; s.kern = []; s.tids = {}; s.types = [None, None]
     # ------------------------------------------------------------ program
     def run(s):
         todo = [s.inf.main]; s.reach = {}
@@ -29,6 +29,7 @@ class Gen:
             s.reach[id(i)] = i; todo += i.calls.values()
         insts = list(s.reach.values()); s.analyse(insts)
         for i in insts: s.function(i)
+        s.typetable()
         at = f'"target-cpu"="{s.o.cpu}" "target-features"="{s.o.feat}" "prefer-vector-width"="{s.o.vb*8}" "min-legal-vector-width"="{s.o.vb*8}"'
         s.glob += [f'@g.{n} = internal global {s.lt(F(s.inf.main.vars[n]))} {s.zero(F(s.inf.main.vars[n]))}' for n in sorted(s.inf.shared) if n in s.inf.main.vars]
         return '\n'.join([f'target triple = "{s.o.triple}"', '@H = external global [0 x i8]']+s.glob+s.funs+sorted(s.decl.values())+[f'attributes #0 = {{ nounwind {at} }}', f'attributes #1 = {{ nounwind minsize optsize {at} }}', 'attributes #2 = { cold noreturn nounwind }']+s.md)+'\n'
@@ -62,6 +63,7 @@ class Gen:
         s.hasreg = s.window = False
         for i in insts:
             for n in walk(i.f['body']):
+                if i is not s.inf.main and s.wantfreg(i): s.hasreg = True
                 if n.k in ('for', 'while', 'red', 'comp') and s.wantregion(i, n):
                     s.hasreg = True
                     if n.k != 'while' and (n.a[1] if n.k == 'red' else n.a[0])[0].k == 'each': s.window |= s.stream(i, (n.a[1] if n.k == 'red' else n.a[0])[0].a[1])
@@ -79,12 +81,15 @@ class Gen:
                 elif n.a[0] in s.inf.fields or n.a[0] in ALLOC: return True
         return False
     def wantregion(s, i, n):
-        if n.k == 'red': body = [n.a[1][1:], n.a[2]] if n.a[1][0].k == 'each' else [n.a[1], n.a[2]]; ok = n.a[0] != 'sort' and F(i.ty.get(id(n))).k in ('i', 'f')
+        if n.k == 'red': body = [n.a[1][1:], n.a[2]] if n.a[1][0].k == 'each' else [n.a[1], n.a[2]]; ok = n.a[0] != 'sort' and F(i.ty.get(id(n))).k in ('i', 'f') and n.a[1][0].k != 'if'
         elif n.k == 'comp': body = n.a[1]; ok = F(F(i.ty.get(id(n))).a[0]).k in ('i', 'f')
         elif n.k == 'for': body = [n.a[0][1:], n.a[1]]; ok = True
         else: body = [n.a[0], n.a[1]]; ok = True
         tok = n.k != 'while' and any(g.k == 'each' and g.a[1].k == 'var' and g.a[1].a[0] in ('lines', 'words') and not s.isvar(i, g.a[1].a[0]) for g in (n.a[1] if n.k == 'red' else n.a[0]))
         return ok and (tok or s.allocs(i, body))
+    def wantfreg(s, i):
+        """functions that keep references in local variables clean up after themselves"""
+        return i.alloc and any(q.k == 'var' and s.hasref(i.vars.get(q.a[0])) and q.a[0] not in s.inf.shared for n in walk(i.f['body']) if n.k in ('set', 'aug') for t in (n.a[0] if n.k == 'set' else [n.a[0]]) for q in ([t] if t.k == 'var' else t.a[0] if t.k == 'tup' else []))
     def stream(s, i, x): return x.k == 'var' and x.a[0] in ('lines', 'words') and not s.isvar(i, x.a[0])
     def isvar(s, i, n): return '.' in n or n in i.f['locals'] or n in s.inf.gl
 
@@ -117,6 +122,45 @@ class Gen:
             for k in sorted(f, key=lambda k: -min(8, s.st(f[k])[1])): d[k] = o; o += s.st(f[k])[1]
             s.layouts[n] = d, max(8, (o+7)//8*8)
         return s.layouts[n]
+    def tid(s, c):
+        """number of a type in the collector's table (0 = no references)"""
+        c = F(c)
+        if c.k == 'S': return 1
+        if c.k not in REF: return 0
+        def key(c, n=0):
+            c = F(c); return c.n if c.k == 'R' else c.k+(str(s.st(c)[1]) if c.k in 'if' else '')+('('+','.join(key(x, n+1) for x in c.a)+')' if c.a and n < 9 else '')
+        k = key(c)
+        if k in s.tids: return s.tids[k]
+        s.tids[k] = n = len(s.types); s.types.append(None)
+        if c.k == 'R':
+            d, z = s.layout(c.n); ps = []
+            for f, x in s.inf.fields[c.n].items(): ps += s.ptrs(x, d[f])
+            s.types[n] = [2, z, ps]
+        elif c.k == 'M':
+            ps = []; o = 0
+            for x in c.a: q, o = s.wptrs(x, o); ps += q
+            s.types[n] = [4, o, ps]
+        else: s.types[n] = [5 if c.k == 'X' else 3, s.st(c.a[0])[1], s.ptrs(c.a[0], 0)]
+        return n
+    def ptrs(s, c, o):
+        c = F(c)
+        if c.k == 'T':
+            r = []
+            for x in c.a:
+                z = s.st(x)[1] if F(x).k == 'T' else 4 if s.lt(x) == 'i32' else 8; al = 4 if z == 4 else 8; o = (o+al-1)//al*al; r += s.ptrs(x, o); o += z
+            return r
+        t = s.tid(c); return [(o, t)] if t else []
+    def wptrs(s, c, o):
+        c = F(c)
+        if c.k == 'T':
+            r = []
+            for x in c.a: q, o = s.wptrs(x, o); r += q
+            return r, o
+        t = s.tid(c); return ([(o, t)] if t else []), o+8
+    def typetable(s):
+        w, ix = [0, 0, 0], [0, 0]
+        for t in s.types[2:]: ix.append(len(w)); w += [t[0], t[1], len(t[2])]+[y for p in t[2] for y in p]
+        s.glob += [f'@rt_types = constant [{len(w)} x i32] ['+', '.join(f'i32 {x}' for x in w)+']', f'@rt_typeix = constant [{len(ix)} x i32] ['+', '.join(f'i32 {x}' for x in ix)+']']
     def tag(s, name):
         if name not in s.tags:
             n = len(s.md); s.md += [f'!{n} = !{{!"{name}", !0, i64 0}}', f'!{n+1} = !{{!{n}, !{n}, i64 0}}']; s.tags[name] = f', !tbaa !{n+1}'
@@ -192,7 +236,7 @@ class Gen:
         if v.k == 'i': return s.op(f'icmp ne i64 {v.r}, 0')
         if v.k == 'f': return s.op(f'fcmp une double {v.r}, {fl(0)}')
         if v.k == 'S': return s.op(f'icmp ugt i64 {v.r}, 34359738367')
-        if v.k == 'h' and F(v.t).k in ('L', 'X', 'M'): return s.op(f'icmp ne i32 {s.hdr(v.r, 1 if F(v.t).k != "M" else 2)}, 0')
+        if v.k == 'h' and F(v.t).k in ('L', 'X', 'M'): return s.op(f'icmp ne i32 {s.hdr(v.r, 1)}, 0')
         if v.k == 'h': return s.op(f'icmp ne i32 {v.r}, 0')
         raise Err('no truth value')
     def nat(s, e): c = s.ty(e); return c.k == 'i' and c.b < 63
@@ -207,8 +251,10 @@ class Gen:
         for j, (p, c) in enumerate(zip(i.f['ps'], i.ps)):
             vc = i.vars.get(p, c); s.names[p] = s.names.get(p, 0)+1
             ps.append(f'{s.lt(c)} %a{j}'); s.e(f'store {s.lt(vc)} {s.conv(s.val(f"%a{j}", c), vc)}, ptr {s.varp(p)}')
-        s.region_ret = None
+        s.freg = None
+        if not s.ismain and s.wantfreg(i): h = [None, None, None]; s.open(h); s.freg = h[2]
         s.block(body); ret = 'void' if s.ismain else s.lt(i.ret); ret = 'void' if F(i.ret).k in ('V', None) else ret
+        if s.freg: s.finish(None)
         s.e('ret void' if ret == 'void' else f'ret {ret} {s.zero(i.ret)}')
         for (ln, kind), l in s.traps.items(): s.lbl(l); s.call('void', 'rt_trap', f'i64 {ln << 4 | kind}'); s.e('unreachable')
         al = [f'  {k} = alloca {t}, align {16 if t[0] == "[" else 8}' for k, t in s.alloca.items()]
@@ -232,49 +278,82 @@ class Gen:
     def ty(s, e): return F(s.i.ty.get(id(e)))
 
     # ------------------------------------------------------------ regions
+    def refs(s, n, x): return any(q.k == 'var' and q.a[0] == n for q in walk(x))
+    def born(s, n, b):
+        """does this block always assign n before reading it?"""
+        ix = [i for i, st in enumerate(b) if s.refs(n, st)]
+        if not ix: return True
+        st = b[ix[0]]
+        if st.k == 'set' and not s.refs(n, st.a[1]) and any(t.k == 'var' and t.a[0] == n or t.k == 'tup' and any(y.k == 'var' and y.a[0] == n for y in t.a[0]) for t in st.a[0]): return True
+        if len(ix) > 1: return False
+        if st.k == 'if': return not s.refs(n, st.a[0]) and s.born(n, st.a[1]) and s.born(n, st.a[2])
+        if st.k in ('for', 'while'):
+            if st.k == 'for' and any(n == g.a[0] or n in g.a[0] for g in st.a[0] if g.k in ('rng', 'each')): return True
+            return not s.refs(n, st.a[0]) and s.born(n, st.a[1])
+        return False
     def local_to(s, n, body):
-        """is variable n born in every iteration of this loop body and unused elsewhere?"""
+        """is variable n born in every iteration of this loop body and unused elsewhere?  body None: the whole function"""
         if n in s.inf.shared and '.' not in n: return False
+        if body is None: return True
         k = sum(1 for q in walk(body) if q.k == 'var' and q.a[0] == n)
-        if k < s.names.get(n, 0): return False
-        for st in body:
-            if any(q.k == 'var' and q.a[0] == n for q in walk(st)):
-                return st.k == 'set' and any(t.k == 'var' and t.a[0] == n or t.k == 'tup' and any(y.k == 'var' and y.a[0] == n for y in t.a[0]) for t in st.a[0]) and not any(q.k == 'var' and q.a[0] == n for q in walk(st.a[1]))
-        return True
+        return k >= s.names.get(n, 0) and s.born(n, body)
     def enter(s, node, body):
         """region of a loop: opened by gens() once the first generator's operands are evaluated"""
         return [node, body, None] if s.wantregion(s.i, node) else None
     def open(s, h):
-        m = s.slot('i64'); r0 = s.slot('i64'); mk = s.slot('i64'); s.gl_rt('rt_r0'); s.gl_rt('rt_rm')
-        s.e(f'store i64 {s.op("load i64, ptr @rt_r0")}, ptr {r0}'); s.e(f'store i64 {s.call("i64", "rt_enter")}, ptr {m}'); s.e(f'store i64 {s.op("load i64, ptr @rt_rm")}, ptr {mk}')
-        r = (m, r0, mk, h[1]); s.regs.append(r); h[2] = r
+        m = s.slot('[6 x i64]'); mk = s.slot('i64'); s.gl_rt('rt_rm'); s.call('void', 'rt_enter', f'ptr {m}'); s.e(f'store i64 {s.op("load i64, ptr @rt_rm")}, ptr {mk}')
+        r = (m, mk, h[1]); s.regs.append(r); h[2] = r
+    def roots(s, body):
+        """variables that may still refer to memory of the iteration"""
+        r = sorted(n for n in s.assigned_in(body) if s.islocal(n) and not (n in s.inf.shared and '.' not in n) and s.hasref(s.vcell(n)) and not s.local_to(n, body)) if body is not None else []
+        return [s.varp(n) for n in r if n in s.i.vars], [s.vcell(n) for n in r]
+    def hasref(s, c): c = F(c); return c.k in REF+('S',) or c.k == 'T' and any(s.hasref(x) for x in c.a)
+    def collect(s, body, ret=None):
+        """evacuate the survivors of a region"""
+        s.call('void', 'rt_cbegin'); ps, cs = s.roots(body)
+        for n in sorted(s.inf.shared):
+            c = F(s.inf.main.vars.get(n))
+            if s.hasref(c): ps.append(f'@g.{n}'); cs.append(c)
+        for p, c in zip(ps, cs): s.e(f'store {s.lt(c)} {s.move(s.op(f"load {s.lt(c)}, ptr {p}"), c)}, ptr {p}')
+        r = s.move(ret.r, ret.t) if ret is not None else None; s.call('void', 'rt_cend'); return r
+    def move(s, r, c):
+        c = F(c)
+        if c.k == 'T':
+            for j, x in enumerate(c.a):
+                if s.hasref(x): r = s.op(f'insertvalue {s.lt(c)} {r}, {s.lt(x)} {s.move(s.op(f"extractvalue {s.lt(c)} {r}, {j}"), x)}, {j}')
+            return r
+        if c.k == 'S': return s.call('i64', 'rt_croot', f'i64 {r}', 'i32 1')
+        return s.op(f'trunc i64 {s.call("i64", "rt_croot", f"i64 {s.op(f"zext i32 {r} to i64")}", f"i32 {s.tid(c)}")} to i32') if c.k in REF else r
     def gl_rt(s, n): s.decl['@'+n] = f'@{n} = external global i64'
     def leave(s, r, pop=True):
         if r is None: return
         if isinstance(r, list): r = r[2]
-        s.call('void', 'rt_leave', f'i64 {s.op(f"load i64, ptr {r[0]}")}', f'i64 {s.op(f"load i64, ptr {r[1]}")}')
+        s.call('void', 'rt_leave', f'ptr {r[0]}')
         if pop: s.regs.remove(r)
     def reset(s, r):
-        if r: s.call('void', 'rt_reset')
+        if not r: return
+        A, B = s.lab(), s.lab(); s.e(f'br i1 {s.call("i1", "rt_iter")}, label %{A}, label %{B}, !prof !{s.unlikely()}'); s.lbl(A); s.collect((r[2] if isinstance(r, list) else r)[2]); s.jmp(B); s.lbl(B)
     def outlive(s, v, c, n):
-        """value about to be stored in variable n: make sure it survives the regions n outlives"""
+        """value about to be stored in variable n: note when it comes from a region that n outlives"""
         c = F(c)
-        if c.k in ('i', 'f', None, 'V') or not s.hasreg: return v
-        if n in s.inf.shared and '.' not in n: lim = '0'
+        if not s.hasreg or v.c is not None or not s.hasref(c): return v
+        if n in s.inf.shared and '.' not in n: lim = lambda: '0'
         else:
-            r = next((r for r in s.regs if not s.local_to(n, r[3])), None)
+            r = next((r for r in s.regs if not s.local_to(n, r[2])), None)
             if r is None: return v
-            lim = None
-        return s.survive(v, c, lambda: lim or s.op(f'add i64 {s.op(f"load i64, ptr {r[2]}")}, -8'))
+            lim = lambda: s.op(f'add i64 {s.op(f"load i64, ptr {r[1]}")}, -8')
+        return s.survive(v, c, lim)
     def survive(s, v, c, lim):
         c = F(c)
-        if c.k == 'S': return V('S', s.call('i64', 'rt_keep', f'i64 {v.r}'), c)
         if c.k == 'T':
             r = s.conv(v, c)
             for j, x in enumerate(c.a):
-                if F(x).k in ('S', 'T')+REF: q = s.survive(s.val(s.op(f'extractvalue {s.lt(c)} {r}, {j}'), x), x, lim); r = s.op(f'insertvalue {s.lt(c)} {r}, {s.lt(x)} {q.r}, {j}')
+                if s.hasref(x): q = s.survive(s.val(s.op(f'extractvalue {s.lt(c)} {r}, {j}'), x), x, lim); r = s.op(f'insertvalue {s.lt(c)} {r}, {s.lt(x)} {q.r}, {j}')
             return V('T', r, c)
-        if c.k in REF: s.call('void', 'rt_pinat', f'i32 {v.r}', f'i64 {lim()}')
+        if c.k == 'S':
+            if s.window: v = V('S', s.call('i64', 'rt_own', f'i64 {v.r}'), c)
+            s.call('void', 'rt_pinat', f'i64 {s.op(f"and i64 {v.r}, 34359738367")}', f'i64 {lim()}')
+        elif v.r != '0': s.call('void', 'rt_pinat', f'i64 {s.op(f"shl i64 {s.op(f"zext i32 {v.r} to i64")}, 3")}', f'i64 {lim()}')
         return v
     def fresh(s, v, c):
         """value stored in a brand new object: only strings inside the input window need a copy"""
@@ -287,17 +366,17 @@ class Gen:
                 if F(x).k in ('S', 'T'): q = s.fresh(s.val(s.op(f'extractvalue {s.lt(c)} {r}, {j}'), x), x); r = s.op(f'insertvalue {s.lt(c)} {r}, {s.lt(x)} {q.r}, {j}')
             return V('T', r, c)
         return v
-    def into(s, h, v, c):
-        """value v is stored inside object h"""
+    def into(s, h, v, c, oc):
+        """value v of type c is stored inside object h of type oc"""
         c = F(c)
         if not s.hasreg or v.c is not None: return v
         if c.k == 'S': return V('S', s.call('i64', 'rt_kin', f'i32 {h}', f'i64 {v.r}'), c)
         if c.k == 'T':
             r = s.conv(v, c)
             for j, x in enumerate(c.a):
-                if F(x).k in ('S', 'T')+REF: q = s.into(h, s.val(s.op(f'extractvalue {s.lt(c)} {r}, {j}'), x), x); r = s.op(f'insertvalue {s.lt(c)} {r}, {s.lt(x)} {q.r}, {j}')
+                if s.hasref(x): q = s.into(h, s.val(s.op(f'extractvalue {s.lt(c)} {r}, {j}'), x), x, oc); r = s.op(f'insertvalue {s.lt(c)} {r}, {s.lt(x)} {q.r}, {j}')
             return V('T', r, c)
-        if c.k in REF and v.r != '0': s.call('void', 'rt_pinin', f'i32 {h}', f'i32 {v.r}')
+        if c.k in REF and v.r != '0': s.call('void', 'rt_pinin', f'i32 {h}', f'i32 {v.r}', f'i32 {s.tid(oc)}')
         return v
 
     # ------------------------------------------------------------ statements
@@ -320,15 +399,21 @@ class Gen:
             c = F(v.t); s.guard(s.op(f'icmp uge i64 {s.hlen(v.r)}, {len(t.a[0])}'), st, 0); d = s.hdr(v.r, 0); z = s.st(c.a[0])[1]
             for j, x in enumerate(t.a[0]): s.assign(x, s.loadp(s.addr(d, j*z), c.a[0]), st)
             return
-        h, p, c = s.place(t); v = s.into(h, v, c)
+        h, p, c = s.place(t); v = s.into(h, v, c, s.owner(t))
         if t.k == 'idx' and s.ty(t.a[0]).k == 'M': return s.storev(p, v, c)
         s.storep(p, v, c) if t.k != 'fld' else s.storef(p, v, c, t)
+    def owner(s, t):
+        """type of the object that directly contains place t"""
+        c = s.ty(t.a[0])
+        if t.k == 'idx' and c.k == 'L':
+            for _ in t.a[1][1:]: c = F(c.a[0])
+        return c
     def place(s, t):
         """(object, address, type) of an assignable place"""
         if t.k == 'fld':
             b = s.ex(t.a[0]); n = F(b.t).n; o, _ = s.layout(n); return b.r, s.addr(b.r, o[t.a[1]]), s.inf.fields[n][t.a[1]]
         x, ix = t.a; c = s.ty(x)
-        if c.k == 'M': h = s.ex(x); k, kd, es = s.key(c, ix); a = s.call('i64', 'rt_mref', f'i32 {h.r}', f'i64 {k}', f'i64 {kd}', f'i64 {es}'); return h.r, s.op(f'getelementptr i8, ptr @H, i64 {a}'), c.a[1]
+        if c.k == 'M': h = s.grown(x); k, kd, es = s.key(c, ix); a = s.call('i64', 'rt_mref', f'i32 {h.r}', f'i64 {k}', f'i64 {kd}', f'i64 {es}'); return h.r, s.op(f'getelementptr i8, ptr @H, i64 {a}'), c.a[1]
         if c.k == 'T': raise Err(f'line {t.ln}: tuples cannot be modified')
         h, p, c = s.elem(t); return h, p, c
     def loadf(s, p, c, e):
@@ -399,11 +484,16 @@ class Gen:
             s.jmp(en if k == 'break' else nx); s.dead()
         elif k == 'return':
             c = F(s.i.ret); v = s.ex(a[0]) if a[0] is not None else VOID
-            if s.regs: s.leave(s.regs[0], False)
-            if c.k in ('V', None) : s.e('ret void')
-            else: s.e(f'ret {s.lt(c)} {s.conv(v, c)}')
+            r = s.conv(v, c) if c.k not in ('V', None) else None; lr = [q for q in s.regs if q is not s.freg]
+            if lr: s.leave(lr[0], False)
+            if s.freg: r = s.finish(V('', r, c) if r is not None and s.hasref(c) else None) or r
+            s.e('ret void' if r is None else f'ret {s.lt(c)} {r}')
             s.dead()
         else: raise Err(f'line {x.ln}: {k}')
+    def finish(s, ret):
+        """end of a function region: drop its garbage, keep the result"""
+        if ret is None: s.reset(s.freg); s.leave(s.freg, False); return None
+        p = s.slot(s.lt(ret.t)); s.e(f'store {s.lt(ret.t)} {ret.r}, ptr {p}'); A, B = s.lab(), s.lab(); s.e(f'br i1 {s.call("i1", "rt_big")}, label %{A}, label %{B}, !prof !{s.unlikely()}'); s.lbl(A); s.e(f'store {s.lt(ret.t)} {s.collect(None, ret)}, ptr {p}'); s.jmp(B); s.lbl(B); s.leave(s.freg, False); return s.op(f'load {s.lt(ret.t)}, ptr {p}')
     def merge(s, sb): s.bind = {k: v for k, v in sb.items() if k in s.bind}
     def unbind(s, b):
         for n in walk(b):
@@ -413,19 +503,19 @@ class Gen:
                         if q.k == 'var' and q.a[0] in s.bind: v = s.bind.pop(q.a[0]); s.e(f'store {s.lt(s.vcell(q.a[0]))} {s.conv(v, s.vcell(q.a[0]))}, ptr {s.varp(q.a[0])}')
     def aug(s, x):
         t, o, e = x.a; c = s.ty(t)
-        if o == 'push': return s.push(s.ex(t).r, s.ex(e), c)
-        if o == 'extend': a, b = s.ex(t), s.ex(e); return s.call('void', 'rt_extend', f'i32 {a.r}', f'i32 {b.r}', f'i64 {s.st(c.a[0])[1]}')
+        if o == 'push': v = s.ex(e); return s.push(s.grown(t).r, v, c)
+        if o == 'extend': b = s.ex(e); a = s.grown(t); return s.call('void', 'rt_extend', f'i32 {a.r}', f'i32 {b.r}', f'i64 {s.st(c.a[0])[1]}')
         if t.k == 'var':
             n = t.a[0]
-            if c.k == 'S' and o == '+' and s.hasreg and (n in s.inf.shared or any(not s.local_to(n, r[3]) for r in s.regs)):
-                v = s.ex(e); s.e(f'store i64 {s.call("i64", "rt_app", f"i64 {s.getvar(n).r}", f"i64 {v.r}")}, ptr {s.varp(n)}'); return
+            if c.k == 'S' and o == '+':
+                v = s.ex(e); s.setvar(n, V('S', s.call('i64', 'rt_app', f'i64 {s.getvar(n).r}', f'i64 {v.r}'), C('S'))); return
             v = s.ex(e); return s.setvar(n, s.arith(o, s.getvar(n), v, t, e, x))
         if t.k == 'idx' and s.ty(t.a[0]).k == 'M' or t.k in ('fld', 'idx'):
             v = s.ex(e); h, p, c = s.place(t); m = t.k == 'idx' and s.ty(t.a[0]).k == 'M'
-            old = s.loadv(p, c) if m else s.loadf(p, c, t) if t.k == 'fld' else s.loadp(p, c); r = s.into(h, s.arith(o, old, v, t, e, x), c)
+            old = s.loadv(p, c) if m else s.loadf(p, c, t) if t.k == 'fld' else s.loadp(p, c); r = s.into(h, s.arith(o, old, v, t, e, x), c, s.owner(t))
             s.storev(p, r, c) if m else s.storef(p, r, c, t) if t.k == 'fld' else s.storep(p, r, c)
     def push(s, h, v, c):
-        ec = F(c.a[0]); z = s.st(ec)[1]; v = s.into(h, v, ec); n = s.hdr(h, 1); G, P = s.lab(), s.lab(); full = s.op(f'icmp eq i32 {n}, {s.hdr(h, 2)}'); s.e(f'br i1 {full}, label %{G}, label %{P}, !prof !{s.unlikely()}')
+        ec = F(c.a[0]); z = s.st(ec)[1]; v = s.into(h, v, ec, c); n = s.hdr(h, 1); G, P = s.lab(), s.lab(); full = s.op(f'icmp eq i32 {n}, {s.hdr(h, 2)}'); s.e(f'br i1 {full}, label %{G}, label %{P}, !prof !{s.unlikely()}')
         s.lbl(G); s.call('void', 'rt_grow', f'i32 {h}', f'i64 {s.op(f"zext i32 {s.op(f"add i32 {n}, 1")} to i64")}', f'i64 {z}'); s.jmp(P); s.lbl(P)
         s.storep(s.at(s.hdr(h, 0), s.op(f'zext i32 {n} to i64'), ec), v, ec); s.e(f'store i32 {s.op(f"add i32 {n}, 1")}, ptr {s.addr(h, 4)}, align 4{s.tag("hdr")}')
     def unlikely(s):
@@ -496,8 +586,7 @@ class Gen:
                 put(ns[-1], V('i', s.op(f'zext i8 {s.op(f"load i8, ptr {s.op(f"getelementptr i8, ptr {d}, i64 {i}")}{s.tag("chr")}")} to i64'), C('i', 8))); inner(nx)
             return s.forrange('0', n, '1', step(f), md)
         if c.k == 'M':
-            es = s.words(c.a[0])+s.words(c.a[1]); p = s.slot('i64'); s.e(f'store i64 0, ptr {p}'); H, B, NX, E = s.lab(), s.lab(), s.lab(), s.lab(); s.jmp(H); s.lbl(H); i = s.op(f'load i64, ptr {p}'); s.br(s.op(f'icmp ult i64 {i}, {s.op(f"zext i32 {s.hdr(v.r, 2)} to i64")}'), B, E); s.lbl(B)
-            q = s.op(f'getelementptr i64, ptr {s.addr(s.hdr(v.r, 1))}, i64 {s.op(f"mul i64 {i}, {es}")}')
+            p = s.slot('i64'); s.e(f'store i64 0, ptr {p}'); H, B, NX, E = s.lab(), s.lab(), s.lab(), s.lab(); s.jmp(H); s.lbl(H); i, q = s.mapslot(v.r, c, s.op(f'load i64, ptr {p}')); s.br(s.op(f'icmp sge i64 {i}, 0'), B, E); s.lbl(B)
             def f(_, nx):
                 put(ns[0], s.loadv(q, c.a[0]) if F(c.a[0]).k != 'f' else V('f', s.op(f'load double, ptr {q}'), c.a[0]))
                 if len(ns) == 2: put(ns[1], s.loadv(q, c.a[1], s.words(c.a[0])))
@@ -514,6 +603,14 @@ class Gen:
         if c.k == 'X': return s.forrange('0', s.op(f'mul i64 {s.hlen(v.r)}, {s.op(f"zext i32 {s.hdr(v.r, 3)} to i64")}'), '1', step(lambda i, nx: (elem(i), inner(nx))), md)
         p = s.slot('i64'); s.e(f'store i64 0, ptr {p}'); H, B, NX, E = s.lab(), s.lab(), s.lab(), s.lab(); s.br(s.op(f'icmp ne i64 {s.hlen(v.r)}, 0'), B, E); s.lbl(B); i = s.op(f'load i64, ptr {p}')
         step(lambda _, nx: (elem(i), inner(nx)))(None, NX); s.jmp(NX); s.lbl(NX); j = s.op(f'add nuw nsw i64 {i}, 1'); s.e(f'store i64 {j}, ptr {p}'); s.br(s.op(f'icmp ult i64 {j}, {s.hlen(v.r)}'), B, E, md); s.lbl(E)
+    def mapslot(s, h, c, i):
+        """(number, address) of the next used map slot from i on"""
+        es = s.words(c.a[0])+s.words(c.a[1]); kc = F(c.a[0]); j = s.call('i64', 'rt_mnext', f'i32 {h}', f'i64 {i}', f'i64 {len(kc.a)+1 if kc.k == "T" else int(kc.k == "S")}', f'i64 {es}'); return j, s.op(f'getelementptr i64, ptr {s.addr(s.hdr(h, 0))}, i64 {s.op(f"mul i64 {j}, {es}")}')
+    def eachslot(s, h, c, f):
+        """f(running number, slot address) for every map entry"""
+        p, k = s.slot('i64'), s.slot('i64'); s.e(f'store i64 0, ptr {p}'); s.e(f'store i64 0, ptr {k}'); H, B, E = s.lab(), s.lab(), s.lab(); s.jmp(H); s.lbl(H); i, q = s.mapslot(h, c, s.op(f'load i64, ptr {p}')); s.br(s.op(f'icmp sge i64 {i}, 0'), B, E); s.lbl(B)
+        n = s.op(f'load i64, ptr {k}'); f(n, q); s.e(f'store i64 {s.op(f"add i64 {i}, 1")}, ptr {p}'); s.e(f'store i64 {s.op(f"add i64 {n}, 1")}, ptr {k}'); s.jmp(H); s.lbl(E)
+    def mlen(s, h): return s.op(f'zext i32 {s.op(f"and i32 {s.hdr(h, 1)}, 2147483647")} to i64')
     def presafe(s, n, g, L, H, rest, body, asg):
         """index checks for a[n+c] that every iteration performs are done once in front of the loop (errors may be reported early)"""
         found = {}
@@ -638,9 +735,8 @@ class Gen:
                 s.sep(i, 10); s.forrange('0', w, '1', lambda j, nx: (s.sep(j, 32), s.fmt(s.loadp(s.at(s.hdr(v.r, 0), s.op(f'add i64 {s.op(f"mul i64 {i}, {w}")}, {j}'), c.a[0]), c.a[0]), '')))
             return s.forrange('0', s.hlen(v.r), '1', r)
         if c.k == 'M':
-            es = s.words(c.a[0])+s.words(c.a[1])
-            def f(i, nx): s.sep(i, 10); q = s.op(f'getelementptr i64, ptr {s.addr(s.hdr(v.r, 1))}, i64 {s.op(f"mul i64 {i}, {es}")}'); s.fmt(s.loadv(q, c.a[0]), ''); s.call('void', 'rt_char', 'i32 32'); s.fmt(s.loadv(q, c.a[1], s.words(c.a[0])), '')
-            return s.forrange('0', s.op(f'zext i32 {s.hdr(v.r, 2)} to i64'), '1', f)
+            def f(i, q): s.sep(i, 10); s.fmt(s.loadv(q, c.a[0]), ''); s.call('void', 'rt_char', 'i32 32'); s.fmt(s.loadv(q, c.a[1], s.words(c.a[0])), '')
+            return s.eachslot(v.r, c, f)
         if c.k == 'R':
             for j, (n, x) in enumerate(s.inf.fields[c.n].items()):
                 if F(x).k in REF+('N', None): continue
@@ -829,11 +925,21 @@ class Gen:
     def index(s, e):
         x, ix = e.a; c = s.ty(x)
         if c.k == 'M':
-            h = s.ex(x); k, kd, es = s.key(c, ix); return s.loadv(s.op(f'getelementptr i8, ptr @H, i64 {s.call("i64", "rt_mget", f"i32 {h.r}", f"i64 {k}", f"i64 {kd}", f"i64 {es}")}'), c.a[1])
+            h = s.ex(x); k, kd, es = s.key(c, ix); return s.some(s.loadv(s.op(f'getelementptr i8, ptr @H, i64 {s.call("i64", "rt_mget", f"i32 {h.r}", f"i64 {k}", f"i64 {kd}", f"i64 {es}")}'), c.a[1]))
         if c.k == 'T': v = s.ex(x); j = ix[0].a[0] % len(c.a); return s.val(s.op(f'extractvalue {s.lt(c)} {v.r}, {j}'), c.a[j])
         if c.k == 'S': return s.char(e, s.ex(x), ix[0])
         if c.k == 'L' and len(ix) > 1 and s.leafstr(c, len(ix)): v = s.index(N('idx', x, ix[:-1], ln=e.ln)); return s.char(e, v, ix[-1])
         h, p, ec = s.elem(e); return s.loadp(p, ec)
+    def some(s, v):
+        """a missing list or map reads as an empty one"""
+        if v.k == 'h' and F(v.t).k in ('L', 'M', 'X'): s.decl['@rt_empty'] = '@rt_empty = external constant [4 x i32]'; return V('h', s.op(f'select i1 {s.op(f"icmp eq i32 {v.r}, 0")}, i32 {s.op(f"trunc i64 {s.op("lshr i64 ptrtoint (ptr @rt_empty to i64), 3")} to i32")}, i32 {v.r}'), v.t)
+        return v
+    def grown(s, x):
+        """container x about to be modified; a missing list or map inside a map is created on the way"""
+        if x.k == 'idx' and s.ty(x.a[0]).k == 'M' and s.ty(x).k in ('L', 'M'):
+            h, p, c = s.place(x); r = s.loadv(p, c).r; q = s.slot('i32'); s.e(f'store i32 {r}, ptr {q}'); A, B = s.lab(), s.lab(); s.br(s.op(f'icmp eq i32 {r}, 0'), A, B); s.lbl(A)
+            n = V('h', s.call('i32', 'rt_map') if F(c).k == 'M' else s.call('i32', 'rt_list', 'i64 0', f'i64 {s.st(F(c).a[0])[1]}'), c); s.into(h, n, c, s.owner(x)); s.storev(p, n, c); s.e(f'store i32 {n.r}, ptr {q}'); s.jmp(B); s.lbl(B); return V('h', s.op(f'load i32, ptr {q}'), c)
+        return s.ex(x)
     def leafstr(s, c, n):
         for _ in range(n-1): c = F(c.a[0])
         return c.k == 'S'
@@ -882,7 +988,7 @@ class Gen:
         elif k in ('min', 'max'): s.guard(s.op(f'fcmp une double {v}, {z}') if isf else s.op(f'icmp ne i64 {v}, {z}'), e, 4)
         if arg: return s.val(s.op(f'load {s.lt(gc)}, ptr {bp}'), gc)
         return V('i', v, C('i', 62)) if k == 'count' else s.val(v, ct)
-    def outq(s, v, c, r): return v if r is None else s.survive(v, c, lambda: s.op(f'add i64 {s.op(f"load i64, ptr {r[2][2]}")}, -8'))
+    def outq(s, v, c, r): return v if r is None else s.survive(v, c, lambda: s.op(f'add i64 {s.op(f"load i64, ptr {r[2][1]}")}, -8'))
     def redarr(s, e):
         k, x = e.a; n = f'e.{id(e)}'
         c = s.ty(x)
@@ -897,7 +1003,7 @@ class Gen:
             for g in gs: L = s.i64(s.ex(g.a[1])); H = s.bound(g.a[2], g.a[4]); ns.append(s.op(f'sub i64 {H}, {L}'))
             h = s.call('i32', 'rt_matrix', f'i64 {ns[0]}', f'i64 {ns[1]}', f'i64 {z}'); w = s.op(f'zext i32 {s.hdr(h, 3)} to i64'); d = s.hdr(h, 0); ix = []
             if s.kernel(e, h): return V('h', h, t)
-            r = s.enter(e, [N('expr', [b])]); s.gens(gs, lambda nx: s.storep(s.at(d, s.op(f'add i64 {s.op(f"mul i64 {ix[0]}, {w}")}, {ix[1]}'), ec), s.into(h, s.bodyx(b), ec), ec), b, r, ix); s.leave(r); return V('h', h, t)
+            r = s.enter(e, [N('expr', [b])]); s.gens(gs, lambda nx: s.storep(s.at(d, s.op(f'add i64 {s.op(f"mul i64 {ix[0]}, {w}")}, {ix[1]}'), ec), s.into(h, s.bodyx(b), ec, t), ec), b, r, ix); s.leave(r); return V('h', h, t)
         g = gs[0]
         if len(gs) == 1 and (g.k == 'rng' and g.a[3] is None or g.k == 'each' and s.ty(g.a[1]).k in ('L', 'S') and not (g.a[1].k == 'var' and not s.isvar(s.i, g.a[1].a[0]))):      # length known in advance
             if g.k == 'rng': L = s.i64(s.ex(g.a[1])); H = s.bound(g.a[2], g.a[4]); n = s.call('i64', 'llvm.smax.i64', f'i64 {s.op(f"sub i64 {H}, {L}")}', 'i64 0')
@@ -906,9 +1012,9 @@ class Gen:
             if s.kernel(e, h): return V('h', h, t)
             if g.k == 'each':                                     # index comes from a counter
                 p = s.slot('i64'); s.e(f'store i64 0, ptr {p}'); d = s.hdr(h, 0); r = s.enter(e, [N('expr', [b])])
-                def f(nx): i = s.op(f'load i64, ptr {p}'); s.storep(s.at(d, i, ec), s.into(h, s.bodyx(b), ec), ec); s.e(f'store i64 {s.op(f"add nuw nsw i64 {i}, 1")}, ptr {p}')
+                def f(nx): i = s.op(f'load i64, ptr {p}'); s.storep(s.at(d, i, ec), s.into(h, s.bodyx(b), ec, t), ec); s.e(f'store i64 {s.op(f"add nuw nsw i64 {i}, 1")}, ptr {p}')
                 s.gens(gs, f, b, r); s.leave(r); return V('h', h, t)
-            d = s.hdr(h, 0); r = s.enter(e, [N('expr', [b])]); s.gens(gs, lambda nx: s.storep(s.at(d, ix[0], ec), s.into(h, s.bodyx(b), ec), ec), b, r, ix); s.leave(r); return V('h', h, t)
+            d = s.hdr(h, 0); r = s.enter(e, [N('expr', [b])]); s.gens(gs, lambda nx: s.storep(s.at(d, ix[0], ec), s.into(h, s.bodyx(b), ec, t), ec), b, r, ix); s.leave(r); return V('h', h, t)
         h = s.call('i32', 'rt_list', 'i64 0', f'i64 {z}'); r = s.enter(e, [N('expr', [b])]); s.gens(gs, lambda nx: s.push(h, s.bodyx(b), t), b, r); s.leave(r); return V('h', h, t)
     def kernel(s, e, into=None): return None
     def order(s, v, c):
@@ -954,13 +1060,13 @@ class Gen:
                 s.e(f'store {ty} {r}, ptr {s.addr(h, d[n])}, align {4 if c.k == "T" else sz}{s.tag(f"{f}.{n}")}')
             return V('h', h, t)
         if f in ('push', 'insert') :
+            if f == 'push': v = s.ex(args[1]); h = s.grown(args[0]); s.push(h.r, v, F(h.t)); return VOID
             h = s.ex(args[0]); c = F(h.t); ec = F(c.a[0])
-            if f == 'push': s.push(h.r, s.ex(args[1]), c); return VOID
-            i = s.i64(s.ex(args[1])); v = s.into(h.r, s.ex(args[2]), ec); s.call('void', 'rt_insert', f'i32 {h.r}', f'i64 {i}', f'i64 {s.st(ec)[1]}', f'i64 {e.ln}'); s.storep(s.at(s.hdr(h.r, 0), i, ec), v, ec); return VOID
+            i = s.i64(s.ex(args[1])); v = s.into(h.r, s.ex(args[2]), ec, c); s.call('void', 'rt_insert', f'i32 {h.r}', f'i64 {i}', f'i64 {s.st(ec)[1]}', f'i64 {e.ln}'); s.storep(s.at(s.hdr(h.r, 0), i, ec), v, ec); return VOID
         v = [s.ex(x) for x in args]; ln = f'i64 {e.ln}'; S1 = lambda r: V('S', r, SC); B = lambda r: V('b', r, C('i', 1)); fd = C('f')
         if f == 'len':
             x = v[0]; c = F(x.t) if x.t else SC
-            return V('i', s.op(f'lshr i64 {x.r}, 35') if x.k == 'S' else s.op(f'zext i32 {s.hdr(x.r, 2)} to i64') if c.k == 'M' else s.op(f'mul i64 {s.hlen(x.r)}, 1'), C('i', 32))
+            return V('i', s.op(f'lshr i64 {x.r}, 35') if x.k == 'S' else s.mlen(x.r) if c.k == 'M' else s.op(f'mul i64 {s.hlen(x.r)}, 1'), C('i', 32))
         if f == 'int':
             if v[0].k == 'S': return V('i', s.call('i64', 'rt_int', f'i64 {v[0].r}', ln, f'i1 {"true" if len(v) > 1 else "false"}', f'i64 {s.i64(v[1]) if len(v) > 1 else 0}'), I)
             return V('i', s.op(f'call i64 @llvm.fptosi.sat.i64.f64(double {v[0].r})'), I) if v[0].k == 'f' and [s.decl.setdefault('fptosi', 'declare i64 @llvm.fptosi.sat.i64.f64(double)')] else v[0]
@@ -1006,8 +1112,8 @@ class Gen:
             if c.k == 'M': return V('h', s.call('i32', 'rt_mcopy', f'i32 {v[0].r}', f'i64 {s.words(c.a[0])+s.words(c.a[1])}'), t)
             return V('h', s.call('i32', 'rt_sub', f'i32 {v[0].r}', 'i64 0', f'i64 {1 << 62}', f'i64 {s.st(c.a[0])[1]}', 'i64 0'), t)
         if f in ('keys', 'vals'):
-            c = F(v[0].t); es = s.words(c.a[0])+s.words(c.a[1]); ec = F(t.a[0]); n = s.op(f'zext i32 {s.hdr(v[0].r, 2)} to i64'); h = s.call('i32', 'rt_list', f'i64 {n}', f'i64 {s.st(ec)[1]}'); off = 0 if f == 'keys' else s.words(c.a[0])
-            s.forrange('0', n, '1', lambda i, nx: s.storep(s.at(s.hdr(h, 0), i, ec), s.loadv(s.op(f'getelementptr i64, ptr {s.addr(s.hdr(v[0].r, 1))}, i64 {s.op(f"mul i64 {i}, {es}")}'), c.a[f == 'vals'], off), ec)); return V('h', h, t)
+            c = F(v[0].t); ec = F(t.a[0]); n = s.mlen(v[0].r); h = s.call('i32', 'rt_list', f'i64 {n}', f'i64 {s.st(ec)[1]}'); off = 0 if f == 'keys' else s.words(c.a[0])
+            s.eachslot(v[0].r, c, lambda i, q: s.storep(s.at(s.hdr(h, 0), i, ec), s.loadv(q, c.a[f == 'vals'], off), ec)); return V('h', h, t)
         if f == 'put': s.write([(args[0], '')]) if args[0].k not in ('fmt', 'str') else s.write(args[0].a[0] if args[0].k == 'fmt' else [args[0].a[0]]); return VOID
         if f == 'read': return S1(s.call('i64', 'rt_read', f'i64 {v[0].r}', ln))
         if f == 'write': s.call('void', 'rt_write', f'i64 {v[0].r}', f'i64 {v[1].r}', ln); return VOID
