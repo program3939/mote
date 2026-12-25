@@ -223,9 +223,23 @@ def ctype(g, e):
     c = C('i', 63); g.i.ty[id(e)] = c
     for x in e.a:
         if isinstance(x, N) and id(x) not in g.i.ty: ctype(g, x)
+def work(g, e):
+    """rough number of innermost iterations of an expression; unknown loop bounds count as large"""
+    if e.k in ('comp', 'red', 'for'):
+        gs, b = (e.a[1], e.a[2]) if e.k == 'red' else (e.a[0], e.a[1]); n = 1
+        for x in gs:
+            if x.k == 'if': continue
+            z = g.dir.get(g.vkey(g.i, x.a[1].a[0])) if x.k == 'each' and x.a[1].k == 'var' else None; lo, hi = (g.ceval(g.i, x.a[1]), g.ceval(g.i, x.a[2])) if x.k == 'rng' else (1, z[0][0]) if z else (None, None); n *= max(hi-lo+1, 1) if lo is not None and hi is not None else 1 << 10 if x is not gs[0] else 1 << 16
+        return n*work(g, b if isinstance(b, N) else N('body', b))
+    w = 32 if e.k == 'while' or e.k == 'call' and id(e) in g.i.calls else 1
+    for x in walk(e.a):
+        if x is not e and x.k in ('comp', 'red', 'for'): w = max(w, work(g, x))
+        elif x.k == 'while' or x.k == 'call' and id(x) in g.i.calls: w = max(w, 32)
+    return w
 def kernel(g, e, h=None, ptr=None, rec=None):
     """emit e as a kernel.  Returns a value, True (array filled), or None.  h: list handle, ptr: raw buffer of the result"""
     if g.o.small or g.o.vb < 16 or g.nokern or not rec and not any(n.k in ('while', 'red', 'redarr') for n in walk(e.a)) and not (e.k == 'comp' and any(n.k == 'bin' and n.a[0] == '%' for n in walk(e.a[1]))): return None
+    if work(g, e) < 1 << 15 and not g.loops and not g.i.hot: return None              # runs once and is over in microseconds: not worth the code
     cv = Conv(g); t = g.ty(e)
     try:
         if e.k == 'red':

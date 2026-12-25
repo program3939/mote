@@ -2,7 +2,7 @@
 import struct as pystruct
 from parse import N, Err, walk
 from infer import F, C, show, REF, PSEUDO
-from kernel import kernel
+from kernel import kernel, work
 
 CMPI = {'==': 'eq', '!=': 'ne', '<': 'slt', '<=': 'sle', '>': 'sgt', '>=': 'sge'}
 CMPF = {'==': 'oeq', '!=': 'une', '<': 'olt', '<=': 'ole', '>': 'ogt', '>=': 'oge'}
@@ -683,7 +683,7 @@ class Gen:
     def forrange(s, lo, hi, st, body, md='', down=False):
         """counted loop over i64 operands; body(index, next_label)"""
         p = s.slot('i64'); B, NX, E = s.lab(), s.lab(), s.lab(); s.e(f'store i64 {lo}, ptr {p}'); cc = 'sgt' if down else 'slt'
-        if s.nokern and not md: md = s.coldloop()
+        if (s.nokern or s.coldnest) and not md: md = s.coldloop()
         s.br(s.op(f'icmp {cc} i64 {lo}, {hi}'), B, E); s.lbl(B); i = s.op(f'load i64, ptr {p}'); body(i, NX); s.jmp(NX); s.lbl(NX); j = s.op(f'add nsw i64 {s.op(f"load i64, ptr {p}")}, {st}'); s.e(f'store i64 {j}, ptr {p}'); s.br(s.op(f'icmp {cc} i64 {j}, {hi}'), B, E, md); s.lbl(E)
     def coldloop(s):
         """loops of a fallback path: small code, no vectors"""
@@ -694,7 +694,15 @@ class Gen:
         else: r = s.i64(v)
         return s.op(f'add nsw i64 {r}, 1') if inc else r
     def fpi(s, f, r): return s.op(f'call i64 @llvm.fptosi.sat.i64.f64(double {s.call("double", f"llvm.{f}.f64", f"double {r}")})') if not s.decl.setdefault('fptosi', 'declare i64 @llvm.fptosi.sat.i64.f64(double)') is None else ''
+    coldnest = None
     def gens(s, gs, body, bnode, region=None, idx=None, md='', first=True):
+        """loop nest; a nest that runs once and is over in microseconds gets compact code"""
+        if first and s.coldnest is None:
+            s.coldnest = not s.loops and not s.i.hot and work(s, N('for', gs, bnode)) < 1 << 15
+            try: return s.nestgens(gs, body, bnode, region, idx, md, first)
+            finally: s.coldnest = None
+        return s.nestgens(gs, body, bnode, region, idx, md, first)
+    def nestgens(s, gs, body, bnode, region=None, idx=None, md='', first=True):
         """loop nest; body(next_label) runs in the innermost loop.  idx collects zero based positions (for matrices)"""
         if not gs: return body(s.cont)
         g, rest = gs[0], gs[1:]
