@@ -5,8 +5,8 @@ class Err(Exception): pass
 
 class N:
     """AST node: kind, children tuple, line"""
-    __slots__ = ('k', 'a', 'ln')
-    def __init__(s, k, *a, ln=0): s.k, s.a, s.ln = k, a, ln
+    __slots__ = ('k', 'a', 'ln', 'rec')                     # rec: name of the table an array expression refers to while it is being filled
+    def __init__(s, k, *a, ln=0): s.k, s.a, s.ln, s.rec = k, a, ln, None
     def __repr__(s): return f'({s.k} {" ".join(map(repr, s.a))})'
 
 QUANT = {'sum', 'prod', 'max', 'min', 'count', 'any', 'all', 'argmax', 'argmin', 'sort'}

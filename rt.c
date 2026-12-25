@@ -116,12 +116,15 @@ static u64 pinacc = ~0ULL, rthr = NUR, hw = TB, pp = PB; static u32 fl[40];
 typedef struct { u32 o, t; } Rem; static Rem *const rs = (Rem *)SB; static u64 rsn, rsb;                     /* recorded older containers and their type */
 typedef struct { u32 o, b; } Own; static Own *const pl = (Own *)(SB + (1ULL << 30)); static u64 pln, plb;     /* P buffers of containers that are young for some region */
 typedef struct { u64 rm, pin, acc, rsb, thr, plb; } Reg; static u32 rdepth;
-COLD static void heap(void) { sys(MMAP, TB, SE - TB, 3, 0x4032, -1, 0); }
+COLD static void heap(void) { sys(MMAP, TB - 65536, SE - TB + 65536, 3, 0x4032, -1, 0); }             /* readable margin in front: kernels load whole vectors around array ends */
 COLD static void huge(u64 p, u64 n) { u64 a = (p + 4095) & ~4095ULL; sys(MADVISE, a, (p + n - a) & ~4095ULL, 14, 0, 0, 0); }
 HOT u64 talloc(u64 n) { u64 p = (hp + 7) & ~7ULL; hp = p + ((n + 7) & ~7ULL); if (__builtin_expect(n >= 8 << 20, 0)) { if (hp > PB - 65536) rt_trap(3); huge(p, n); } return p; }
 COLD void rt_hugeat(void *p, u64 n) { huge((u64)p, n); }
-/* work space of kernels, with room for vector overshoot */
-void *rt_alloc(i64 n) { return (void *)(talloc(n + 576) + 64); }
+/* work space of kernels, with room for vector overshoot.  Wavefront kernels also read up to 256 bytes around their operands, which may
+   be constants or static arrays at either end of the program image: map the neighbouring pages */
+extern u8 _end[]; static u8 margins;
+void *rt_alloc(i64 n) { if (!margins) { margins = 1; sys(MMAP, 0x200000 - 65536, 65536, 1, 0x100032, -1, 0); sys(MMAP, ((u64)_end + 65535) & ~65535ULL, 65536, 1, 0x100032, -1, 0); u64 q = ((u64)_end + 4095) & ~4095ULL, z = ((u64)_end + 65535) & ~65535ULL; if (z > q) sys(MMAP, q, z - q, 1, 0x100032, -1, 0); }
+  return (void *)(talloc(n + 576) + 64); }
 u64 rt_new(u64 n) { return talloc(n); }
 HOT int cls(u64 n) { return n <= 16 ? 4 : 64 - __builtin_clzll(n - 1); }
 static u64 palloc(u64 n) { int c = cls(n); u32 h = fl[c]; if (h) { fl[c] = *(u32 *)A(h); return (u64)A(h); } u64 p = (pp + 7) & ~7ULL; pp = p + ((n + 7) & ~7ULL); if (n >= 8 << 20) huge(p, n); return p; }
@@ -182,6 +185,7 @@ typedef struct { u32 d, n, c, m; } L;
 #define LH(h) ((L *)A(h))
 u32 rt_list(u64 n, u64 es) { if (n >> 32) rt_trap(3); u64 p = talloc(16 + n * es); L *l = (L *)p; l->d = (p + 16) >> 3; l->n = l->c = n; l->m = 0; return p >> 3; }
 u32 rt_zeros(i64 n, u64 es) { if (n < 0) n = 0; u64 p0 = hp; u32 h = rt_list(n, es); if (p0 < hw) memset(A(LH(h)->d), 0, n * es); return h; }
+void rt_clear0(u32 h, u64 es) { L *l = LH(h); memset(A(l->d), 0, l->n * (l->m ? l->m : 1) * es); }
 u32 rt_matrix(i64 r, i64 c, u64 es) { if (r < 0) r = 0; if (c < 0) c = 0; u32 h = rt_list(r * c, es); LH(h)->n = r; LH(h)->m = c; return h; }
 __attribute__((aligned(16))) const u32 rt_empty[4] = {0};              /* what a missing list or map reads as */
 NI void rt_grow(u32 h, u64 need, u64 es) { if (A(h) == (u8 *)rt_empty) rt_trap(4);
@@ -208,7 +212,8 @@ u64 rt_cat(u64 a, u64 b) { u64 n = SN(a), m = SN(b); if (!n) return b; if (!m) r
   u64 p = newstr(n + m); copy((u8 *)p, SP(a), n); copy((u8 *)p + n, SP(b), m); return MK(p, n + m); }
 /* s += t: reserve space so that repeated appends are linear */
 u64 rt_app(u64 a, u64 b) { u64 n = SN(a), m = SN(b); if (!m) return a; if ((n + m) >> 29) rt_trap(3); u64 e = (u64)SP(a) + n;
-  for (int i = 0; i < 4; i++) if (ap[i].end == e && n) { if (e + m <= ap[i].lim) { copy((u8 *)e, SP(b), m); ap[i].end = e + m; return MK(SP(a), n + m); } if (ap[i].lim == hp) { hp = ap[i].lim = e + 2 * m + n / 2; copy((u8 *)e, SP(b), m); ap[i].end = e + m; return MK(SP(a), n + m); } }
+  for (int i = 0; i < 4; i++) if (ap[i].end == e && n) { if (e + m <= ap[i].lim) { copy((u8 *)e, SP(b), m); ap[i].end = e + m; return MK(SP(a), n + m); } if (ap[i].lim == hp && (u64)SP(a) >= rt_rm) { hp = ap[i].lim = e + 2 * m + n / 2;      /* never across the start of a region */
+      copy((u8 *)e, SP(b), m); ap[i].end = e + m; return MK(SP(a), n + m); } }
   u64 c = (n + m) * 2 < 32 ? 32 : (n + m) * 2, p = newstr(c); if (rt_rm) pl[pln++] = (Own){TB >> 3, ~0u};      /* a reset must forget the reserve */
   copy((u8 *)p, SP(a), n); copy((u8 *)p + n, SP(b), m); ap[apn & 3].end = p + n + m; ap[apn++ & 3].lim = p + c; return MK(p, n + m); }
 _Bool rt_seq(u64 a, u64 b) { if (a == b) return 1; u64 n = SN(a); if (n != SN(b)) return 0; const u8 *p = SP(a), *q = SP(b); while (n >= 8) { if (*(const u64 *)p != *(const u64 *)q) return 0; p += 8; q += 8; n -= 8; } while (n--) if (*p++ != *q++) return 0; return 1; }
@@ -284,10 +289,13 @@ COLD static int slowdigits(double x, u8 *o, int *dexp) {               /* 17 exa
     u64 best = q; int bk = k; for (u64 t = 10; t <= q; t *= 10) { u64 v = q / t, up = q % t * 2 >= t; int e2 = k; for (u64 z = t; z > 1; z /= 10) e2++; if (exactd(v + up, e2) == x) best = v + up; else if (exactd(v + !up, e2) == x) best = v + !up; else break; bk = e2; }
     q = best; k = bk;
     while (q % 10 == 0) q /= 10, k++; *dexp = k; u8 *p = digits(o + 24, q); int n = o + 24 - p; memmove(o, p, n); return n; } }
+/* 128 bit shifts without compiler library calls */
+HOT __uint128_t sl(__uint128_t x, int n) { u64 l = x, h = x >> 64; if (n >= 64) h = l << (n & 63), l = 0; else if (n) h = h << n | l >> (64 - n), l <<= n; return (__uint128_t)h << 64 | l; }
+HOT u64 sr(__uint128_t x, int n) { u64 l = x, h = x >> 64; return n >= 64 ? h >> (n & 63) : n ? h << (64 - n) | l >> n : l; }
 /* shortest digits for ordinary magnitudes with exact 128 bit integers; 0 = not applicable */
 static int middigits(double x, u8 *o, int *dexp) { u64 u = dbits(x), m = (u & ((1ULL << 52) - 1)) | 1ULL << 52; int sh = 1075 - (int)(u >> 52), k = 16; if (x < 1e-2 || x >= 1e15 || m == 1ULL << 52) return 0; while (k > 0 && x >= p10[17 - k]) k--; if (x < 1) { k = 17; if (x < 0.1) k = 18; }
-  __uint128_t n = (__uint128_t)m * t10[k], half = (__uint128_t)1 << (sh - 1), rest = n & (((__uint128_t)1 << sh) - 1); u64 f = (u64)(n >> sh), best = f + (rest > half || rest == half && f & 1); __uint128_t two = n << 1;
-  for (u64 t = 10; t <= f; t *= 10) { u64 lo = f / t * t, r = f - lo; int up = r > t / 2 || r == t / 2 && (rest || lo / t & 1), ok = 0; for (int i = 0; i < 2 && !ok; i++, up = !up) { u64 v = lo + (up ? t : 0); __uint128_t w2 = (__uint128_t)v << (sh + 1), d = w2 > two ? w2 - two : two - w2; if (d < t10[k]) best = v, ok = 1; } if (!ok) break; }
+  __uint128_t n = (__uint128_t)m * t10[k], half = sl(1, sh - 1), rest = n & (sl(1, sh) - 1); u64 f = sr(n, sh), best = f + (rest > half || rest == half && f & 1); __uint128_t two = n << 1;
+  for (u64 t = 10; t <= f; t *= 10) { u64 lo = f / t * t, r = f - lo; int up = r > t / 2 || r == t / 2 && (rest || lo / t & 1), ok = 0; for (int i = 0; i < 2 && !ok; i++, up = !up) { u64 v = lo + (up ? t : 0); __uint128_t w2 = sl(v, sh + 1), d = w2 > two ? w2 - two : two - w2; if (d < t10[k]) best = v, ok = 1; } if (!ok) break; }
   int e = -k; while (best % 10 == 0) best /= 10, e++; u8 *p = digits(o + 24, best); int c = o + 24 - p; memmove(o, p, c); *dexp = e; return c; }
 void rt_flt(double x) { if (__builtin_expect(x - x != 0, 0)) { special(x); return; } room(400); if (dbits(x) >> 63) { *w++ = '-'; x = -x; }
   if (x < 1e15) { u64 i = (u64)x; if ((double)i == x) { rt_num(i); return; }                        /* few decimals: exact integer test */

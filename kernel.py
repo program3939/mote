@@ -92,7 +92,8 @@ class Conv:
             if a[0] in ('in',) or any(F(i.ty.get(id(x))).k not in ('i', 'f') for x in a[1:]): raise No('operands')
             return ('bin', a[0], s.ex(i, a[1]), s.ex(i, a[2]))
         if k == 'un': return ('un', a[0], s.ex(i, a[1]))
-        if k == 'cond': return ('cond', s.ex(i, a[0]), s.ex(i, a[1]), s.ex(i, a[2]))
+        if k == 'cond': return ('cond', s.ex(i, a[0]), s.under(i, a[0], True, a[1]), s.under(i, a[0], False, a[2]))
+        if k == 'bin' and a[0] in ('and', 'or') and not any(F(i.ty.get(id(x))).k not in ('i', 'f') for x in a[1:]): return ('bin', a[0], s.ex(i, a[1]), s.under(i, a[1], a[0] == 'and', a[2]))
         if k == 'nary': return ('nary', a[0], [s.ex(i, x) for x in a[1]])
         if k == 'dim': return ('dim', ('var', s.array(i, a[0])), a[1])
         if k == 'idx':
@@ -116,6 +117,24 @@ class Conv:
             n = s.array(i, a[1]); u = s.fresh('e'); return ('red', a[0], [('each', u, ('var', n))], ('var', u))
         raise No(k)
     def no(s, m): raise No(m)
+    def positive(s, e, yes):
+        """loop variables starting at 0 that must be at least 1 when condition e is true (yes) or false"""
+        k, a = e.k, e.a; z = lambda x, v: x.k == 'num' and x.a[0] == v
+        if k == 'var': return {a[0]} if yes else set()
+        if k == 'un' and a[0] == 'not': return s.positive(a[1], not yes)
+        if k != 'bin': return set()
+        o, x, y = a
+        if o == '*' and yes or o == 'and' and yes or o == 'or' and not yes: return s.positive(x, yes) | s.positive(y, yes)
+        if yes and (o in ('>', '!=') and z(y, 0) or o == '>=' and z(y, 1)) or not yes and (o in ('==', '<=') and z(y, 0) or o == '<' and z(y, 1)): return s.positive(x, True)
+        if yes and (o in ('<', '!=') and z(x, 0) or o == '<=' and z(x, 1)) or not yes and o == '==' and z(x, 0): return s.positive(y, True)
+        return set()
+    def under(s, i, c, yes, e):
+        """convert e knowing that condition c holds (yes) or not"""
+        sv = dict(s.rng)
+        for n in s.positive(c, yes):
+            r = s.rng.get(n)
+            if r and r[1].k == 'num' and r[1].a[0] == 0: s.rng[n] = (r[0], num(1), r[2], r[3])
+        r = s.ex(i, e); s.rng.update({n: sv[n] for n in sv if s.rng.get(n)}); return r
     def body(s, i, gs, b):
         """quantifier body; a loop variable that the body changes is copied first"""
         asg = {t.a[0] for n in walk(b) if n.k in ('set', 'aug') for t in (n.a[0] if n.k == 'set' else [n.a[0]]) if t.k == 'var'}; pre = []
@@ -190,7 +209,7 @@ class Conv:
             if a[0] in s.loc: raise No('index variable')
             if F(i.ty.get(id(x))).k != 'i': raise No('index')
             return x, x
-        if k == 'dim': return x, x
+        if k == 'dim' or k == 'call' and a[0] == 'len' and a[1][0].k == 'var' and a[1][0].a[0] not in s.loc: return x, x
         if k == 'bin':
             o = a[0]; l = s.ivl(i, a[1])
             if o == '%': r = s.ivl(i, a[2]); return num(0), bi('-', r[1], num(1))
@@ -206,7 +225,7 @@ def ctype(g, e):
         if isinstance(x, N) and id(x) not in g.i.ty: ctype(g, x)
 def kernel(g, e, h=None, ptr=None, rec=None):
     """emit e as a kernel.  Returns a value, True (array filled), or None.  h: list handle, ptr: raw buffer of the result"""
-    if g.o.small or g.o.vb < 16 or g.nokern or not any(n.k in ('while', 'red', 'redarr') for n in walk(e.a)) and not (e.k == 'comp' and any(n.k == 'bin' and n.a[0] == '%' for n in walk(e.a[1]))): return None
+    if g.o.small or g.o.vb < 16 or g.nokern or not rec and not any(n.k in ('while', 'red', 'redarr') for n in walk(e.a)) and not (e.k == 'comp' and any(n.k == 'bin' and n.a[0] == '%' for n in walk(e.a[1]))): return None
     cv = Conv(g); t = g.ty(e)
     try:
         if e.k == 'red':
@@ -217,7 +236,13 @@ def kernel(g, e, h=None, ptr=None, rec=None):
                 if any(x.k == 'if' for x in e.a[1]): return None
                 for x in e.a[1]: lo, hi = cv.ivl(g.i, x.a[1])[1], cv.ivl(g.i, x.a[2])[0]; cv.checks.append((None, 0, num(0), N('bin', '-', hi, lo) if x.a[4] else N('bin', '-', N('bin', '-', hi, num(1)), lo)))
         else:
-            if rec: cv.self = rec
+            if rec:
+                cv.self = rec; gs = e.a[0]
+                if len(gs) != 2 or any(x.k != 'rng' or x.a[3] is not None or x.a[1].k != 'num' or x.a[1].a[0] != 0 for x in gs): return None
+                near = lambda q, v: 0 if q.k == 'var' and q.a[0] == v else 1 if q.k == 'bin' and q.a[0] == '-' and q.a[1].k == 'var' and q.a[1].a[0] == v and q.a[2].k == 'num' and q.a[2].a[0] == 1 else 9
+                for n in walk(e.a[1]):
+                    if n.k == 'idx' and n.a[0].k == 'var' and n.a[0].a[0] == rec and (len(n.a[1]) != 2 or tuple(near(q, x.a[0]) for q, x in zip(n.a[1], gs)) not in ((0, 1), (1, 0), (1, 1))): return None
+                for x in gs: cv.checks.append((None, 0, num(0), x.a[2] if x.a[4] else N('bin', '-', x.a[2], num(1))))
             gs = cv.gens(g.i, e.a[0]); b = cv.body(g.i, e.a[0], e.a[1]); node = ('comp', gs, b); out = 'rec' if rec else '$out'
             if not rec: ec = F(t.a[0]); st, w, x = g.st(ec); cv.ar['$out'] = dict(dims=[None]*len(gs), ec=ec, dir=None, n='out', ty=('double', 64, False) if st == 'double' else (st, w*8, x == 'zext' and w < 4), ek='f' if ec.k == 'f' else 'i', lo=0 if ec.b < 63 else lanes.I64[0], hi=(1 << max(ec.b, 1))-1 if ec.b < 63 else lanes.I64[1])
             if not rec and st == 'float': return None
@@ -272,4 +297,4 @@ def kernel(g, e, h=None, ptr=None, rec=None):
         r = g.op(call); return g.val(r, C('f')) if k.ret == 'double' else g.val(r, C('i', 63))
     A, B, E = g.lab(), g.lab(), g.lab(); g.e(f'br i1 {ok}, label %{A}, label %{B}, !prof !{g.likely()}'); g.lbl(A)
     if k.ret == 'void': g.e(call); g.jmp(E); g.lbl(B); g.fallback = E; return 'both'
-    p = g.slot(k.ret); g.e(f'store {k.ret} {g.op(call)}, ptr {p}'); g.jmp(E); g.lbl(B); g.nokern += 1; v = g.red(e); g.nokern -= 1; c = C('f') if k.ret == 'double' else C('i', 63); g.e(f'store {k.ret} {g.conv(v, c)}, ptr {p}'); g.jmp(E); g.lbl(E); return g.val(g.op(f'load {k.ret}, ptr {p}'), c)
+    p = g.slot(k.ret); g.e(f'store {k.ret} {g.op(call)}, ptr {p}'); g.jmp(E); g.lbl(B); g.nokern += 1; v = g.rectable(e) if rec else g.red(e); g.nokern -= 1; c = C('f') if k.ret == 'double' else C('i', 63); g.e(f'store {k.ret} {g.conv(v, c)}, ptr {p}'); g.jmp(E); g.lbl(E); return g.val(g.op(f'load {k.ret}, ptr {p}'), c)

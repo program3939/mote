@@ -32,6 +32,17 @@ I = lambda b: C('i', step(b)); FL = lambda: C('f'); S = lambda: C('S'); V = lamb
 PSEUDO = {'arg': lambda: I(63), 'args': lambda: C('L', a=[S()]), 'input': S, 'lines': lambda: C('L', a=[S()]), 'words': lambda: C('L', a=[S()]), 'ints': lambda: C('L', a=[I(63)]), 'line': S, 'time': FL, 'inf': FL, 'pi': FL}
 MATH = {'sqrt', 'exp', 'log', 'sin', 'cos', 'tan', 'atan', 'atan2', 'pow'}
 
+def recurrences(body, known):
+    """d=[i<n: .. d[i-1] ..] as the first assignment of d fills d in order, reading its own earlier elements"""
+    out = set()
+    for st in walk(body):
+        if st.k == 'aug' and st.a[0].k == 'var': known.add(st.a[0].a[0])
+        if st.k != 'set': continue
+        if len(st.a[0]) == len(st.a[1]) == 1 and st.a[0][0].k == 'var' and st.a[1][0].k == 'comp':
+            v = st.a[0][0].a[0]
+            if v not in known and any(n.k == 'var' and n.a[0] == v for n in walk(st.a[1][0].a[1])): st.a[1][0].rec = v; out.add(v)
+        for t in st.a[0]: known |= {n.a[0] for n in walk(t) if n.k == 'var'} if t.k in ('var', 'tup') else set()
+    return out
 def split(body, keep, params):
     """give independent lifetimes of a variable their own names, so that a name can be reused with another type"""
     order = [n for n in walk(body) if n.k == 'var']; pos = {id(n): i for i, n in enumerate(order)}; refs = {}
@@ -70,8 +81,8 @@ class Infer:
         s.main = Inst(dict(name='main', ps=[], body=main, locals=p.assigned, ln=0), 'main'); s.gl = p.assigned
         if again: return
         used = {n.a[0] for f in p.funcs.values() for n in walk(f['body']) if n.k == 'var' and n.a[0] not in f['locals']} | {x for f in p.funcs.values() for n in walk(f['body']) if n.k in ('set', 'aug') for t in (n.a[0] if n.k == 'set' else [n.a[0]]) for x in ([t.a[0]] if t.k == 'var' else []) if x not in f['locals']}
-        split(main, used, [])
-        for f in list(p.funcs.values()): split(f['body'], {n for n in used if n not in f['locals']}, f['ps']); s.fixtail(f)
+        split(main, used | recurrences(main, set()), [])
+        for f in list(p.funcs.values()): split(f['body'], {n for n in used if n not in f['locals']} | recurrences(f['body'], set(f['ps']) | {n for n in used if n not in f['locals']}), f['ps']); s.fixtail(f)
     def fixtail(s, f):
         """turn the value position of a function body into return statements"""
         def tail(b):

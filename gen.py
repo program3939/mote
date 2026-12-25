@@ -331,12 +331,12 @@ class Gen:
         return r if n and 0 < n <= 1 << 28 else None
     def direct(s, insts):
         """variables holding number arrays of one constant shape that are only indexed, iterated and measured: no header, no heap"""
-        s.dir = {}; s.shp = {}; total = 0                     # shp: assumed shapes, confirmed when every assignment agrees
+        s.lastv = {}; s.dir = {}; s.shp = {}; total = 0                     # shp: assumed shapes, confirmed when every assignment agrees
         for again in range(3):
             ok, bad, good, sites = {}, set(), set(), {}
             for i in insts:
                 for n in walk(i.f['body']):
-                    if n.k == 'set' and len(n.a[0]) == len(n.a[1]) == 1 and n.a[0][0].k == 'var':
+                    if n.k == 'set' and len(n.a[0]) == len(n.a[1]) == 1 and n.a[0][0].k == 'var' and not n.a[1][0].rec:
                         t = n.a[0][0]; k = s.vkey(i, t.a[0]); c = F((i if k[0] == i.name else s.inf.main).vars.get(t.a[0]))
                         z = s.shape(i, n.a[1][0]) if c.k in ('L', 'X') and F(c.a[0]).k in ('i', 'f') and t.a[0] not in (i.f['ps'] if k[0] == i.name else ()) else None
                         if z: s.shp.setdefault(k, z)
@@ -577,6 +577,7 @@ class Gen:
         if k == 'set':
             tg, es = a
             if len(tg) == 1 and s.isdir(tg[0]): return s.dirfill(tg[0].a[0], es[0])
+            if len(es) == 1 and es[0].rec and s.lastonly(es[0]): return
             if len(tg) > 1 and len(es) == 1: return s.assign(N('tup', tg, ln=x.ln), s.ex(es[0]), x)
             vs = [s.ex(e) for e in es]
             for t, v in zip(tg, vs): s.assign(t, v, x)
@@ -997,7 +998,9 @@ class Gen:
             v = s.ex(a[0]); lo = s.i64(s.ex(a[1])) if a[1] is not None else '0'; hi = s.i64(s.ex(a[2])) if a[2] is not None else str((1 << 62))
             if v.k == 'S': return V('S', s.call('i64', 'rt_ssub', f'i64 {v.r}', f'i64 {lo}', f'i64 {hi}', f'i64 {e.ln}'), C('S'))
             return V('h', s.call('i32', 'rt_sub', f'i32 {v.r}', f'i64 {lo}', f'i64 {hi}', f'i64 {s.st(F(v.t).a[0])[1]}', f'i64 {e.ln}'), v.t)
-        if k == 'idx': return s.index(e)
+        if k == 'idx':
+            q = s.lastv.get((s.i.name, e.a[0].a[0])) if e.a[0].k == 'var' else None
+            return s.loadp(*q) if q else s.index(e)
         if k == 'call': return s.fcall(e)
         raise Err(f'line {e.ln}: {k}')
     def cheap(s, e): return all(n.k in ('num', 'var', 'bin', 'un') and not (n.k == 'bin' and n.a[0] in ('//', '%', '/', 'in', '**') and not (n.a[2].k == 'num' and n.a[2].a[0])) for n in walk(e)) and all(s.ty(n).k in ('i', 'f') for n in walk(e) if n.k == 'var') and len(list(walk(e))) < 12
@@ -1179,26 +1182,40 @@ class Gen:
             i = f'i.{id(e)}'; s.i.vars[i] = C('i', 32); s.i.vars[n] = C('i', 8) if c.k == 'S' else F(c.a[0]); q = N('red', k, [N('each', [i, n], x, ln=e.ln)], N('var', n), ln=e.ln); s.i.ty[id(q.a[2])] = F(s.i.vars[n]); s.i.ty[id(q)] = C('i', 32)
             s.keepalive = getattr(s, 'keepalive', []); s.keepalive.append(q); return s.red(q)
         s.i.vars[n] = C('i', 8) if c.k == 'S' else F(c.a[0]); v = N('var', n, ln=e.ln); q = N('red', k, [N('each', [n], x, ln=e.ln)], v, ln=e.ln); s.i.ty[id(v)] = F(s.i.vars[n]); s.i.ty[id(q)] = s.ty(e); s.keepalive = getattr(s, 'keepalive', []); s.keepalive.append(q); return s.red(q)
+    def lastonly(s, e):
+        """a table of which only the last element is read afterwards need not be stored: rolling row or wavefront"""
+        v = e.rec; t = s.ty(e); b = s.i.f['body']; refs = [n for n in walk(b) if n.k == 'var' and n.a[0] == v]; own = {id(n) for n in walk(e) if n.k == 'var' and n.a[0] == v}
+        if t.k != 'X' or v in s.inf.shared or id(refs[0]) in own: return False
+        last = {id(n.a[0]): n for n in walk(b) if n.k == 'idx' and n.a[0].k == 'var' and n.a[0].a[0] == v and len(n.a[1]) == 2 and all(x.k == 'num' and x.a[0] == -1 for x in n.a[1])}
+        if any(id(n) not in own and id(n) not in last for n in refs[1:]): return False
+        s.lastuse = next(iter(last.values()), e); r = kernel(s, e, rec=v)
+        if r is None: return False
+        c = F(t.a[0]); p = s.slot(s.st(c)[0]); s.storep(p, r, c); s.lastv[s.i.name, v] = p, c; return True
+    def rectable(s, e): h = s.comp(e); s.guard(s.op(f'icmp ne i64 {s.op(f"mul i64 {s.hlen(h.r)}, {s.op(f"zext i32 {s.hdr(h.r, 3)} to i64")}")}, 0'), s.lastuse, 0); L = s.op(f'sub i64 {s.hlen(h.r)}, 1'); w = s.op(f'zext i32 {s.hdr(h.r, 3)} to i64'); c = F(s.ty(e).a[0]); return s.loadp(s.at(s.hdr(h.r, 0), s.op(f'sub i64 {s.op(f"mul i64 {s.hlen(h.r)}, {w}")}, 1'), c), c)
+    lastv = None
+    def bindrec(s, e, h):
+        """the table is visible under its name before it is filled; elements not filled yet read as zero"""
+        if e.rec: s.call('void', 'rt_clear0', f'i32 {h}', f'i64 {s.st(F(s.ty(e).a[0]))[1]}'); s.setvar(e.rec, V('h', h, s.ty(e)))
     def comp(s, e):
         gs, b = e.a; t = s.ty(e); ec = F(t.a[0]); z = s.st(ec)[1]; s.unbind(b)
         if t.k == 'X':
             ns = []
             for g in gs: L = s.i64(s.ex(g.a[1])); H = s.bound(g.a[2], g.a[4]); ns.append(s.op(f'sub i64 {H}, {L}'))
-            h = s.call('i32', 'rt_matrix', f'i64 {ns[0]}', f'i64 {ns[1]}', f'i64 {z}'); w = s.op(f'zext i32 {s.hdr(h, 3)} to i64'); d = s.hdr(h, 0); ix = []
-            if s.kernel(e, h): return V('h', h, t)
+            h = s.call('i32', 'rt_matrix', f'i64 {ns[0]}', f'i64 {ns[1]}', f'i64 {z}'); w = s.op(f'zext i32 {s.hdr(h, 3)} to i64'); d = s.hdr(h, 0); ix = []; s.bindrec(e, h)
+            if not e.rec and s.kernel(e, h): return V('h', h, t)
             r = s.enter(e, [N('expr', [b])]); s.gens(gs, lambda nx: s.storep(s.at(d, s.op(f'add i64 {s.op(f"mul i64 {ix[0]}, {w}")}, {ix[1]}'), ec), s.into(h, s.bodyx(b), ec, t), ec), b, r, ix); s.leave(r); return V('h', h, t)
         g = gs[0]
         if len(gs) == 1 and (g.k == 'rng' and g.a[3] is None or g.k == 'each' and s.ty(g.a[1]).k in ('L', 'S') and not (g.a[1].k == 'var' and not s.isvar(s.i, g.a[1].a[0]))):      # length known in advance
             if g.k == 'rng': L = s.i64(s.ex(g.a[1])); H = s.bound(g.a[2], g.a[4]); n = s.call('i64', 'llvm.smax.i64', f'i64 {s.op(f"sub i64 {H}, {L}")}', 'i64 0')
             else: v = s.ex(g.a[1]); n = s.hlen(v.r) if v.k == 'h' else s.op(f'lshr i64 {v.r}, 35')
-            h = s.call('i32', 'rt_list', f'i64 {n}', f'i64 {z}'); ix = []; selfn = next((q for q in walk(b) if q.k == 'var' and q.a[0] == '$self'), None)
-            if s.kernel(e, h): return V('h', h, t)
+            h = s.call('i32', 'rt_list', f'i64 {n}', f'i64 {z}'); ix = []; s.bindrec(e, h)
+            if not e.rec and s.kernel(e, h): return V('h', h, t)
             if g.k == 'each':                                     # index comes from a counter
                 p = s.slot('i64'); s.e(f'store i64 0, ptr {p}'); d = s.hdr(h, 0); r = s.enter(e, [N('expr', [b])])
                 def f(nx): i = s.op(f'load i64, ptr {p}'); s.storep(s.at(d, i, ec), s.into(h, s.bodyx(b), ec, t), ec); s.e(f'store i64 {s.op(f"add nuw nsw i64 {i}, 1")}, ptr {p}')
                 s.gens(gs, f, b, r); s.leave(r); return V('h', h, t)
             d = s.hdr(h, 0); r = s.enter(e, [N('expr', [b])]); s.gens(gs, lambda nx: s.storep(s.at(d, ix[0], ec), s.into(h, s.bodyx(b), ec, t), ec), b, r, ix); s.leave(r); return V('h', h, t)
-        h = s.call('i32', 'rt_list', 'i64 0', f'i64 {z}'); r = s.enter(e, [N('expr', [b])]); s.gens(gs, lambda nx: s.push(h, s.bodyx(b), t), b, r); s.leave(r); return V('h', h, t)
+        h = s.call('i32', 'rt_list', 'i64 0', f'i64 {z}'); s.bindrec(e, h); r = s.enter(e, [N('expr', [b])]); s.gens(gs, lambda nx: s.push(h, s.bodyx(b), t), b, r); s.leave(r); return V('h', h, t)
     nokern = 0
     def reaches(s, i, goal):
         seen, todo = set(), list(i.calls.values())
