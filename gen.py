@@ -659,7 +659,7 @@ class Gen:
     def aug(s, x):
         t, o, e = x.a; c = s.ty(t)
         if o == 'push': v = s.ex(e); return s.push(s.grown(t).r, v, c)
-        if o == 'extend': b = s.ex(e); a = s.grown(t); return s.call('void', 'rt_extend', f'i32 {a.r}', f'i32 {b.r}', f'i64 {s.st(c.a[0])[1]}')
+        if o == 'extend': b = s.ex(e); a = s.grown(t); s.call('void', 'rt_extend', f'i32 {a.r}', f'i32 {b.r}', f'i64 {s.st(c.a[0])[1]}'); return s.call('void', 'rt_pinlist', f'i32 {a.r}', f'i32 {s.tid(c)}') if s.hasreg and s.hasref(c.a[0]) else None
         if t.k == 'var':
             n = t.a[0]
             if c.k == 'S' and o == '+':
@@ -743,12 +743,15 @@ class Gen:
         s.bind = {k: v for k, v in sb.items() if k not in asg}; s.safe = sf
     def each(s, g, step, put, inner, md, region):
         ns, x = g.a; c = s.ty(x)
+        if len(ns) == 2 and x.k == 'var' and x.a[0] in ('lines', 'words', 'ints') and not s.isvar(s.i, x.a[0]):     # numbered input
+            cnt = s.slot('i64'); s.e(f'store i64 0, ptr {cnt}'); inn = inner
+            def inner(nx): i = s.op(f'load i64, ptr {cnt}'); s.e(f'store i64 {s.op(f"add nuw nsw i64 {i}, 1")}, ptr {cnt}'); put(ns[0], V('i', i, C('i', 32))); inn(nx)
         if x.k == 'var' and x.a[0] in ('lines', 'words') and not s.isvar(s.i, x.a[0]):      # streaming input
             p = s.slot('i64'); s.open(region) if region else None; H, B, NX, E = s.lab(), s.lab(), s.lab(), s.lab(); s.jmp(H); s.lbl(H); s.br(s.call('i1', 'rt_token', f'i32 {int(x.a[0] == "lines")}', f'i1 {"false" if region else "true"}', f'ptr {p}'), B, E); s.lbl(B)
-            step(lambda i, nx: (put(ns[0], V('S', s.op(f'load i64, ptr {p}'), C('S'))), inner(nx)))(None, NX); s.jmp(NX); s.lbl(NX); s.jmp(H); s.lbl(E); return
+            step(lambda i, nx: (put(ns[-1], V('S', s.op(f'load i64, ptr {p}'), C('S'))), inner(nx)))(None, NX); s.jmp(NX); s.lbl(NX); s.jmp(H); s.lbl(E); return
         if x.k == 'var' and x.a[0] == 'ints' and not s.isvar(s.i, 'ints'):
             p = s.slot('i64'); s.open(region) if region else None; H, B, NX, E = s.lab(), s.lab(), s.lab(), s.lab(); s.jmp(H); s.lbl(H); s.br(s.call('i1', 'rt_nextint', f'ptr {p}', f'i64 {g.ln}'), B, E); s.lbl(B)
-            step(lambda i, nx: (put(ns[0], V('i', s.op(f'load i64, ptr {p}'), C('i', 63))), inner(nx)))(None, NX); s.jmp(NX); s.lbl(NX); s.jmp(H); s.lbl(E); return
+            step(lambda i, nx: (put(ns[-1], V('i', s.op(f'load i64, ptr {p}'), C('i', 63))), inner(nx)))(None, NX); s.jmp(NX); s.lbl(NX); s.jmp(H); s.lbl(E); return
         if s.isdir(x):
             k = s.vkey(s.i, x.a[0]); z, ec, _, _ = s.dir[k]; n = z[0]*(z+(1,))[1]; s.open(region) if region else None; p = s.dirptr(k)
             def f(i, nx):
@@ -1182,7 +1185,7 @@ class Gen:
             def f(nx): c = s.b1(s.bodyx(b)); A = s.lab(); s.br(c, *((A, nx) if k == 'any' else (nx, A))); s.lbl(A); s.e(f'store i1 {"true" if k == "any" else "false"}, ptr {p}'); s.jmp(E); s.dead()
             s.gens(gs, f, b, r); s.jmp(E); s.lbl(E); s.leave(r); return V('b', s.op(f'load i1, ptr {p}'), C('i', 1))
         isf = bt.k == 'f'; ct = C('f') if isf else C('i', 63) if bt.k != 'S' else C('S'); T = s.lt(ct); p = s.slot(T); si = s.insum; s.insum = k == 'sum'
-        if k in ('sum', 'count'): z = fl(-0.0) if isf and k == 'sum' else '0'; T = 'i64' if k == 'count' else T; p = s.slot(T) if k == 'count' else p
+        if k in ('sum', 'count'): z = fl(0.0) if isf and k == 'sum' else '0'; T = 'i64' if k == 'count' else T; p = s.slot(T) if k == 'count' else p
         elif k == 'prod': z = fl(1) if isf else '1'
         elif bt.k == 'S': z = '0'
         else: z = ('0xFFF0000000000000' if mm == 'max' else '0x7FF0000000000000') if isf else str(-(1 << 63) if mm == 'max' else (1 << 63)-1)
@@ -1237,6 +1240,7 @@ class Gen:
         g = gs[0]
         if len(gs) == 1 and (g.k == 'rng' and g.a[3] is None or g.k == 'each' and s.ty(g.a[1]).k in ('L', 'S') and not (g.a[1].k == 'var' and not s.isvar(s.i, g.a[1].a[0]))):      # length known in advance
             if g.k == 'rng': L = s.i64(s.ex(g.a[1])); H = s.bound(g.a[2], g.a[4]); n = s.call('i64', 'llvm.smax.i64', f'i64 {s.op(f"sub i64 {H}, {L}")}', 'i64 0')
+            elif s.isdir(g.a[1]): dz = s.dir[s.vkey(s.i, g.a[1].a[0])][0]; n = str(dz[0]*(dz+(1,))[1])
             else: v = s.ex(g.a[1]); n = s.hlen(v.r) if v.k == 'h' else s.op(f'lshr i64 {v.r}, 35')
             h = s.call('i32', 'rt_list', f'i64 {n}', f'i64 {z}'); ix = []; s.bindrec(e, h)
             if not e.rec and s.kernel(e, h): return V('h', h, t)
@@ -1312,7 +1316,7 @@ class Gen:
             return V('h', h, t)
         if f in ('push', 'insert') :
             if f == 'push': v = s.ex(args[1]); h = s.grown(args[0]); s.push(h.r, v, F(h.t)); return VOID
-            h = s.ex(args[0]); c = F(h.t); ec = F(c.a[0])
+            h = s.grown(args[0]); c = F(h.t); ec = F(c.a[0])
             i = s.i64(s.ex(args[1])); v = s.into(h.r, s.ex(args[2]), ec, c); s.call('void', 'rt_insert', f'i32 {h.r}', f'i64 {i}', f'i64 {s.st(ec)[1]}', f'i64 {e.ln}'); s.storep(s.at(s.hdr(h.r, 0), i, ec), v, ec); return VOID
         v = [s.ex(x) for x in args]; ln = f'i64 {e.ln}'; S1 = lambda r: V('S', r, SC); B = lambda r: V('b', r, C('i', 1)); fd = C('f')
         if f == 'len':

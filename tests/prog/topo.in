@@ -1,0 +1,6 @@
+app: ui core net
+ui: gfx core
+net: core
+gfx: math
+core: math
+test: app

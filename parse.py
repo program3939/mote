@@ -10,7 +10,7 @@ class N:
     def __repr__(s): return f'({s.k} {" ".join(map(repr, s.a))})'
 
 QUANT = {'sum', 'prod', 'max', 'min', 'count', 'any', 'all', 'argmax', 'argmin', 'sort'}
-KEY = {'for', 'while', 'if', 'elif', 'else', 'in', 'by', 'and', 'or', 'not', 'return', 'break', 'continue', 'struct', 'use', 'nil', 'global', 'pass'} | (QUANT - {'sort'})
+KEY = {'for', 'while', 'if', 'elif', 'else', 'in', 'and', 'or', 'not', 'return', 'break', 'continue', 'struct', 'use', 'nil', 'global', 'pass'} | (QUANT - {'sort'})
 PREFIX = {'len', 'sqrt', 'abs', 'int', 'float', 'str', 'floor', 'ceil', 'chr', 'sort', 'rev', 'ones', 'exp', 'log', 'sin', 'cos', 'tan', 'atan', 'put', 'pop', 'keys', 'vals', 'copy', 'trim', 'upper', 'lower', 'read', 'exit', 'bytes', 'clear', 'bits', 'tally'}
 TYPED = {'u8', 'u16', 'i32', 'u32', 'i64', 'f32', 'f64'}
 
@@ -111,6 +111,9 @@ class Parser:
         if not s.isid(): s.err('expected a name')
         s.p += 1; return s.t[s.p-1][1]
     def ln(s): return s.pk()[2]
+    def discard(s):
+        """_=e throws a value away; every use is independent"""
+        n = s.fresh('_'); s.fn.add(n) if isinstance(s.fn, set) else None; s.assigned.add(n); return n
     def fresh(s, n): s.uid[0] += 1; return f'{n}.{s.uid[0]}'
 
     # --- statements
@@ -200,6 +203,7 @@ class Parser:
             val = tg.pop(); out = []
             for t in reversed(tg):
                 t = [s.target(x) for x in t]
+                t = [N('var', s.discard(), ln=ln) if q.k == 'var' and q.a[0] == '_' else q for q in t]
                 out.append(N('set', t, val if len(t) > 1 else [s.tup(val, ln)], ln=ln))
                 if len(val) == 1 and t[0].k == 'var' and val[0].k not in ('num', 'str'): val = [t[0]]
             return out
@@ -246,7 +250,7 @@ class Parser:
         g = []; first = True
         while True:
             ln = s.ln()
-            if s.isid() and (first or not s.known(s.pk()[1]) or s.at('in', 1) and not s.known(s.pk()[1]) or s.names_in()):
+            if s.isid() and not (not first and s.pk()[1] in s.fnames and s.pk(1)[0] in ('id', 'num', 'str') and not s.at('in', 1)) and (first or not s.known(s.pk()[1]) or s.at('in', 1) and not s.known(s.pk()[1]) or s.names_in()):
                 names = [s.ident()]
                 if s.at(',') and s.names_in(-1):
                     while s.eat(','): names.append(s.ident())
@@ -255,7 +259,8 @@ class Parser:
                 elif s.eat('in'):
                     lo = s.expr(ADD)
                     if s.at('..') or s.at('..='):
-                        inc = s.at('..='); s.p += 1; hi = s.expr(ADD); st = s.expr(ADD) if s.eat('by') else None
+                        inc = s.at('..='); s.p += 1; hi = s.expr(ADD); st = None
+                        if s.pk()[:2] == ('id', 'by'): s.p += 1; st = s.expr(ADD)          # only a keyword in this place
                         g.append(N('rng', s.bind(names[0]), lo, hi, st, inc, ln=ln))
                     else: g.append(N('each', [s.bind(n) for n in names], lo, ln=ln))
                 else: g.append(N('inf', s.bind(names[0]), ln=ln))
@@ -321,7 +326,8 @@ class Parser:
             if s.at('not'): ln = s.ln(); s.p += 1; return N('un', 'not', s.expr(lvl), ln=ln)
             return s.expr(lvl+1)
         l = s.expr(lvl+1)
-        while s.pk()[0] in ('op', 'kw') and s.pk()[1] in BIN[lvl]:
+        while s.pk()[0] in ('op', 'kw') and s.pk()[1] in BIN[lvl] or lvl == CMP and s.at('not') and s.at('in', 1):
+            if s.at('not'): ln = s.ln(); s.p += 2; l = N('un', 'not', N('bin', 'in', l, s.expr(lvl+1), ln=ln), ln=ln); continue
             ln = s.ln(); o = s.pk()[1]; s.p += 1; r = s.expr(lvl+1); l = N('bin', o, l, r, ln=ln)
             if lvl == CMP and s.pk()[0] == 'op' and s.pk()[1] in BIN[lvl]:
                 o2 = s.pk()[1]; s.p += 1; l = N('bin', 'and', l, N('bin', o2, r, s.expr(lvl+1), ln=ln), ln=ln)
@@ -360,7 +366,7 @@ class Parser:
     def operand(s):
         """can the next token start an operand (for prefix application of builtins)?"""
         k, v = s.pk()[:2]
-        return k in ('num', 'str', 'id') or k == 'op' and v in ('[', '{', '-', '~') or k == 'kw' and (v in QUANT or v == 'nil')
+        return k in ('num', 'str') or k == 'id' and (v != 'by' or s.known(v)) or k == 'op' and v in ('[', '{', '-', '~') or k == 'kw' and (v in QUANT or v == 'nil')
     def string(s, t, ln):
         """"text {expr:spec} text" """
         parts, i, buf = [], 0, ''

@@ -10,6 +10,7 @@ Big_int(x)=
   x//=1000000000
  Big(n,r)
 big(s)=
+ s=str s
  n=s.starts("-")
  r=[]
  i=len s

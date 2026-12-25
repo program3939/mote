@@ -242,6 +242,21 @@ t('a=[1]\nfor i<10:\n x=a[i]\n a.push(x+1)\nlen a,a[-1]\ngrow(q,v)=\n q.push(v)\
 t('a=[1,2,3,4,5]\nfor i in 0..7 by 3: a[i+1]=9\na\n', 'error in line 2: index out of range')
 t('a=[1,2,3,4,5]\nfor i in 0..5 by 3: a[i+1]=9\na\nfor i in 0..5 by 2,a[i]: a[i]\nfor i in -1..3:\n a[i]\n', '1 9 3 4 9\n1\n3\n9\nerror in line 6: index out of range')
 t('s="3.14e+5-x"\nn=0\nfor c in s: n=n*2+(c in ".eE+-")\nn\nfor c in s: if c in "xyz": "x"\n300 in "a",-1 in "az",353 in "a",\'a\' in "az|",\'|\' in "az|",\'b\' in "az|",97 in "a~"\n', '154\nx\n0 0 1 1 1 0 1')
+# every claim of SPEC.md
+t('struct P x y\nP_add(a,b)=P(a.x+b.x,a.y+b.y)\nf(x,y)=x*y+1\ng(x)=\n if x>2: return x,1\n 0,x\np,q=g 5\np,q\nf(2,3),2.f(3)\n"{3.14159:8.2} {7:04} {255:x} {{}}"\nfor i<3,j<i,i%2==0: i,j\nsum i in 1..=4: i,sum [1,2,3]\ncount i<10,i%3==0\nsort i<4: -i\nsort w in ["bb","a","cc"]: (-len w,w)\nm=[i<2 j<3: i*3+j]\nm[1,2]\nfi=[i<9: i<2?i:fi[i-1]+fi[i-2]]\nfi\nargmax [3,9,2]\n7//-2,7%-2,1/4,2**10,-8>>1,-1>>>63,int("ff",16)\na=[1,2]\na+=3\na.push(4)\na+=[5,6]\na[1:3],a[-1],a[4:99]\na.pop(),len a,3 in a\na.insert(0,9)\na.swap(0,1)\na,rev a\nu=u8[3]\nu\ns="hello world"\ns[0],s[0:5],s.find("o"),s.find("o",5),s.split(" ")\ns.split(" ").join("-"),s.replace("l","L"),upper s,trim "  x ",s.starts("he"),chr 65\nc={}\nc[1,2]+=5\nc[1,2],c[3,4],len c\nh={"a":1}\nh["b"]+=2\nsort k in h: k\n"a" in h,get(h,"z",-1)\ndel(h,"a")\nlen h\nn={}\nn["x"][3]=4\nn["x"][3]\nv=P(1,2)+P(3)\nv.x,v.y\nt=tally [1,1,2]\nt[1],t[2]\nP(1)==nil\nany(i<5: i>3),all(i<5: i>3)\n', '5 1\n7 7\n    3.14 0007 ff {}\n2 0\n2 1\n10 6\n4\n3 2 1 0\nbb cc a\n5\n0 1 1 2 3 5 8 13 21\n1\n-4 -1 0.25 1024 -4 1 16\n2 3 6 5 6\n6 5 1\n1 9 2 3 4 5 5 4 3 2 9 1\n0 0 0\n104 hello 4 7 hello world\nhello-world heLLo worLd HELLO WORLD x 1 A\n5 0 1\na b\n1 -1\n1\n4\n4 2\n2 1\n0\n1 0')
+t('use big\nuse md5\nuse json\nbig(2)**100\nmd5 "a"\nj=json "{{\\"k\\":[5,\\"z\\"]}}"\nj.at("k").a[0].i,j.at("k").a[1].s,str j\nx=big 5\nx*x-1\n', '1267650600228229401496703205376\n0cc175b9c0f1b6a831c399e269772661\n5 z {"k":[5,"z"]}\n24')
+# bugs found by the general programs and the heap fuzzer
+t('f(k)=[i<k: i]\nr=[]\nfor i<4:\n for j<3:\n  p=f(3)\n  p[0]=i*10+j\n  r+=[p+[7]]\nr[0]\nr[5]\nr[11]\ns=[]\nfor i<300: s+=["n{i}","m{i}"]\ns[1],s[299],s[599]\n', '0 1 2 7\n12 1 2 7\n32 1 2 7\nm0 m149 m299', "x y z")
+t('P=[1.,2.,3.]\nK=[p in P: int p]\nf(s)=\n m=[c in s: c]\n for b in 0..len m by 2:\n  x=K[1]\n x\nf "abcd"\n', '2', "x y z")
+t('P=[2,3]\nK=[p in P: p*2]\ng(s)=\n h=[i<2: P[i]]\n h[1]+K[1]\ng ""\n', '9', "x y z")
+t('f(a)=\n _=pop a\n _="x"\n b,_=3,"q"\n b\nf [1,2]\n_=1\n_="s"\n_,c=[7,8]\nc\n', '3\n8', "x y z")
+t('q=[i,w in words: "{w}{i}"]\nq\nsum i<0: 1.5\nsum(i<3: 1.5)\n', 'x0 y1 z2\n0\n4.5', "x y z")
+t('m={}\nm[1].insert(0,5)\nm[1].insert(0,6)\nm[1]\n', '6 5', "x y z")
+t('for i in 0..10 by 3: i\nby=2\nx=[1,2,3]\nsum i in 0..len x by by: i\nnot 5 in x,5 not in x,1 not in x and 2 in x\n', '0\n3\n6\n9\n2\n1 1 0', "x y z")
+t('f()=\n r=[]\n for i<3: r+=[[i,7]]\n r\nq=f()\nq[0]\nq[2]\n', '0 7\n2 7', "x y z")
+# complete programs of different kinds, expected output from Python
+PD = os.path.dirname(os.path.abspath(__file__))+'/prog/'
+for q in sorted(x[:-3] for x in os.listdir(PD) if x.endswith('.mo')): t(open(PD+q+'.mo').read(), open(PD+q+'.want').read().rstrip('\n'), open(PD+q+'.in').read() if os.path.exists(PD+q+'.in') else '')
 CFG = {'native': {}, 'small': dict(small=True), 'sse2': dict(cpu='x86-64'), 'stress': dict(stress=True), 'avx2': dict(cpu='x86-64-v3')}
 def job(j):
     (src, want, inp, args), sel = j; res = {}; d = tempfile.mkdtemp()

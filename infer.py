@@ -202,6 +202,7 @@ class Infer:
                 if Q.k == 'L' and (F(T.a[0]).k not in REF+('N',) or s.compat(T, Q)): s.unify(T, Q, x); x.a = (t, 'extend', v)
                 else: s.flow(T.a[0], vc, x); x.a = (t, 'push', v)
                 return
+            if o == '+' and T.k is None and Q.k in ('R', 'T', 'M') and not (Q.k == 'R' and Q.n+'_add' in s.funcs): r = s.site(x, 'L', 1); s.flow(r.a[0], vc, x); s.flow(tc, r, x); x.a = (t, 'push', v); return       # nothing to add: append
             if o in ('extend', 'push'):
                 if o == 'push': s.flow(T.a[0], vc, x)
                 else: s.unify(T, Q, x)
@@ -499,6 +500,7 @@ class Infer:
         if f == 'abs': return (FL() if c[0].k == 'f' else I(min(c[0].b, 62))) if want('if') else None
         if f == 'ones': want('i'); return I(8)
         if f in MATH: want(*['if']*(2 if f in ('atan2', 'pow') else 1)); return FL()
+        if f in ('push', 'insert') and c[0].k is None: r = s.site(e, 'L', 1); s.flow(r.a[0], c[-1], e); s.flow(s.t(e.a[1][0]), r, e); c[0] = F(s.t(e.a[1][0]))         # only lists can grow
         if f == 'push': 
             if want('L', '*'): s.flow(c[0].a[0], c[1], e)
             return V()
