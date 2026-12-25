@@ -262,7 +262,7 @@ class Gen:
         for (ln, kind), l in s.traps.items(): s.lbl(l); s.call('void', 'rt_trap', f'i64 {ln << 4 | kind}'); s.e('unreachable')
         al = [f'  {k} = alloca {t}, align {16 if t[0] == "[" else 8}' for k, t in s.alloca.items()]
         zi = [f'  store {t} {"0" if t[0] == "i" else fl(0) if t == "double" else "zeroinitializer"}, ptr {k}' for k, t in s.alloca.items() if k.startswith('%v.')]
-        sig = 'define void @mote_main() #3 {' if s.ismain else f'define internal fastcc {ret} @f.{i.name}({", ".join(ps)}) {"#3" if i.hot or i.loops else "#1"} {{'
+        sig = f'define void @mote_main() {"#1" if s.o.small else "#3"} {{' if s.ismain else f'define internal fastcc {ret} @f.{i.name}({", ".join(ps)}) {"#3" if (i.hot or i.loops) and not s.o.small else "#1"} {{'
         s.funs.append('\n'.join([sig, 'start:']+al+zi+['  br label %entry', 'entry:']+s.clean(s.out)+['}']))
     @staticmethod
     def clean(out):

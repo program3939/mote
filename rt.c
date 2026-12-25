@@ -11,7 +11,11 @@
    Strings are values: address | length << 35. */
 typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; typedef unsigned long long u64; typedef long long i64; typedef __SIZE_TYPE__ uz;
 #define COLD __attribute__((minsize, noinline))
+#ifdef SMALL
+#define HOT static
+#else
 #define HOT static inline __attribute__((always_inline))
+#endif
 #define NI __attribute__((noinline))
 #define LIKELY(x) __builtin_expect(!!(x), 1)
 #define A(h) ((u8 *)((u64)(h) << 3))
@@ -88,8 +92,12 @@ void rt_char(int c) { room(1); *w++ = c; }
 #define MK(p, n) ((u64)(p) | (u64)(n) << 35)
 static void raw(const u8 *p, u64 n) { if (__builtin_expect(w + n > we, 0)) { rt_flush(); if (n > OB) { flushto((u8 *)p, n); return; } } copy(w, p, n); w += n; }
 void rt_puts(u64 s) { raw(SP(s), SN(s)); }
+#ifdef SMALL
+static u8 *digits(u8 *e, u64 u) { do *--e = '0' + u % 10; while (u /= 10); return e; }
+#else
 static const char dg2[201] = "00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899";
 HOT u8 *digits(u8 *e, u64 u) { while (u >= 100) { u32 q = u % 100; u /= 100; e -= 2; __builtin_memcpy(e, dg2 + 2 * q, 2); } if (u >= 10) { e -= 2; __builtin_memcpy(e, dg2 + 2 * u, 2); } else *--e = '0' + u; return e; }
+#endif
 void rt_num(i64 v) { u8 b[24], *e = b + 24, *p = digits(e, v < 0 ? -(u64)v : v); room(24); if (v < 0) *w++ = '-'; copy(w, p, e - p); w += e - p; }
 COLD static void padded(const u8 *p, i64 n, i64 width, int fill, int left) {   /* fill: ' ' or '0' */
   i64 k = width - n; if (fill == '0' && n && *p == '-') { rt_char('-'); p++; n--; }
@@ -302,7 +310,11 @@ static int middigits(double x, u8 *o, int *dexp) { u64 u = dbits(x), m = (u & ((
 void rt_flt(double x) { if (__builtin_expect(x - x != 0, 0)) { special(x); return; } room(400); if (dbits(x) >> 63) { *w++ = '-'; x = -x; }
   if (x < 1e15) { u64 i = (u64)x; if ((double)i == x) { rt_num(i); return; }                        /* few decimals: exact integer test */
     for (int k = 1; k <= 17; k++) { double y = x * p10[k]; if (y >= 1e15) break; u64 r = (u64)(y + 0.5); if ((double)r / p10[k] == x) { u8 b[24], *e = b + 24, *p = digits(e, r); int n = e - p; if (n <= k) { *w++ = '0'; *w++ = '.'; for (int j = n; j < k; j++) *w++ = '0'; copy(w, p, n); w += n; } else { copy(w, p, n - k); w += n - k; *w++ = '.'; copy(w, e - k, k); w += k; } return; } } }
-  u8 b[32]; int e, n = middigits(x, b, &e); if (!n) n = slowdigits(x, b, &e); if (e >= 0) { copy(w, b, n); w += n; while (e--) *w++ = '0'; return; } int pt = n + e; if (pt <= 0) { *w++ = '0'; *w++ = '.'; while (pt++ < 0) *w++ = '0'; copy(w, b, n); w += n; return; } copy(w, b, pt); w += pt; *w++ = '.'; copy(w, b + pt, n - pt); w += n - pt; }
+  u8 b[32]; int e, n = 0;
+#ifndef SMALL
+  n = middigits(x, b, &e);
+#endif
+  if (!n) n = slowdigits(x, b, &e); if (e >= 0) { copy(w, b, n); w += n; while (e--) *w++ = '0'; return; } int pt = n + e; if (pt <= 0) { *w++ = '0'; *w++ = '.'; while (pt++ < 0) *w++ = '0'; copy(w, b, n); w += n; return; } copy(w, b, pt); w += pt; *w++ = '.'; copy(w, b + pt, n - pt); w += n - pt; }
 COLD static void fixbig(double x, int p) {                             /* exact fixed notation for huge values or halfway cases */
   u64 u = dbits(x), m = u & ((1ULL << 52) - 1); int e = u >> 52 & 2047; if (e) m |= 1ULL << 52; else e = 1; e -= 1075; Big a = {2, {m, m >> 32}}; while (a.n && !a.d[a.n - 1]) a.n--; bpow(&a, p); if (e > 0) bshl(&a, e);
   else { int s = -e, q = s >> 5, r = s & 31, half = 0, rest = 0; if (s) { int h = s - 1; if (h >> 5 < a.n) { half = a.d[h >> 5] >> (h & 31) & 1; rest = (a.d[h >> 5] & ((1u << (h & 31)) - 1)) != 0; for (int i = 0; i < h >> 5; i++) rest |= a.d[i] != 0; } }
@@ -370,6 +382,12 @@ NI static u64 ref_g(u32 h, u64 k, int kind, u64 es) { return ref_(h, k, kind, es
 NI static u64 get_s(u32 h, u64 k) { return get_(h, k, 1, 4); }
 NI static u64 get_i(u32 h, u64 k) { return get_(h, k, 0, 2); }
 NI static u64 get_g(u32 h, u64 k, int kind, u64 es) { return get_(h, k, kind, es); }
+#ifdef SMALL
+#define ref_i(h, k) ref_g(h, k, 0, 2)
+#define ref_s(h, k) ref_g(h, k, 1, 4)
+#define get_i(h, k) get_g(h, k, 0, 2)
+#define get_s(h, k) get_g(h, k, 1, 4)
+#endif
 /* address of the value; missing keys are inserted with a zero value */
 INL u64 rt_mref(u32 h, u64 k, i64 kind, i64 es) { if (kind == 0 && es == 2) { M *m = MH(h); if (LIKELY(m->d != 0 && k)) { u64 h1 = k * 0x9E3779B97F4A7C15ULL, *e; if (m->mask < 4096) { e = SLOT(m, EXACT(h1, m->mask)); if (LIKELY(*e == k)) return (u64)(e + 1); }     /* small tables: the branch predicts well */
   e = SLOT(m, HOME(h1, m->mask)); u32 r = geq(e, k, 2); if (LIKELY(r)) return (u64)(e + __builtin_ctz(r) + 1); } return ref_i(h, k); } return kind == 1 && es == 4 ? ref_s(h, k) : ref_g(h, k, kind, es); }
@@ -387,6 +405,10 @@ HOT void del_(u32 h, u64 k, int kind, u64 es) { M *m = MH(h); if (!m->n) return;
 NI static void del_i(u32 h, u64 k) { del_(h, k, 0, 2); }
 NI static void del_s(u32 h, u64 k) { del_(h, k, 1, 4); }
 NI static void del_g(u32 h, u64 k, int kind, u64 es) { del_(h, k, kind, es); }
+#ifdef SMALL
+#define del_i(h, k) del_g(h, k, 0, 2)
+#define del_s(h, k) del_g(h, k, 1, 4)
+#endif
 INL void rt_mdel(u32 h, u64 k, i64 kind, i64 es) { if (kind == 0 && es == 2) del_i(h, k); else if (kind == 1 && es == 4) del_s(h, k); else del_g(h, k, kind, es); }
 /* iteration: first occupied slot at or after i, or -1 */
 i64 rt_mnext(u32 h, i64 i, i64 kind, i64 es) { M *m = MH(h); if (!m->d) return -1; for (; i <= m->mask; i++) if (!isz(SLOT(m, i), kind)) return i; return i == (i64)m->mask + 1 && m->n & Z0 ? i : -1; }
