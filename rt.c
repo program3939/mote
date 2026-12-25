@@ -57,28 +57,29 @@ static u8 ibuf[64 + IB + 64]; static u8 *ip, *ie; static int eof;
 #include <immintrin.h>
 #endif
 /* ---- memory primitives */
-void *memcpy(void *d, const void *s, uz n) { u8 *a = d; const u8 *b = s;
+typedef u8 v16 __attribute__((vector_size(16), aligned(1)));
+/* up to 16 bytes, overlapping halves instead of a loop */
+HOT void tiny(u8 *d, const u8 *s, uz n) {
+  if (n >= 8) { u64 a, b; __builtin_memcpy(&a, s, 8); __builtin_memcpy(&b, s + n - 8, 8); __builtin_memcpy(d, &a, 8); __builtin_memcpy(d + n - 8, &b, 8); }
+  else if (n >= 4) { u32 a, b; __builtin_memcpy(&a, s, 4); __builtin_memcpy(&b, s + n - 4, 4); __builtin_memcpy(d, &a, 4); __builtin_memcpy(d + n - 4, &b, 4); }
+  else if (n) { u8 a = s[0], b = s[n >> 1], c = s[n - 1]; d[0] = a; d[n >> 1] = b; d[n - 1] = c; } }
+/* copies forward, so it also serves overlapping moves to lower addresses; the string instruction only pays for long blocks */
+void *memcpy(void *d, const void *s, uz n) { u8 *a = d; const u8 *b = s; if (n <= 16) { tiny(a, b, n); return d; }
 #if defined(__x86_64__)
-  __asm__ volatile("rep movsb" : "+D"(a), "+S"(b), "+c"(n) :: "memory");
-#else
-  while (n >= 8) { *(u64 *)a = *(const u64 *)b; a += 8; b += 8; n -= 8; }
-  while (n--) *a++ = *b++;
+  if (n >= 1024) { __asm__ volatile("rep movsb" : "+D"(a), "+S"(b), "+c"(n) :: "memory"); return d; }
 #endif
-  return d; }
-void *memset(void *d, int c, uz n) { u8 *a = d;
+  v16 last = *(const v16 *)(b + n - 16); u8 *e = a + n - 16; do { *(v16 *)a = *(const v16 *)b; a += 16; b += 16; } while (a < e); *(v16 *)e = last; return d; }
+void *memset(void *d, int c, uz n) { u8 *a = d; if (n < 16) { while (n--) *a++ = c; return d; }
 #if defined(__x86_64__)
-  __asm__ volatile("rep stosb" : "+D"(a), "+c"(n) : "a"(c) : "memory");
-#else
-  while (n--) *a++ = c;
+  if (n >= 1024) { __asm__ volatile("rep stosb" : "+D"(a), "+c"(n) : "a"(c) : "memory"); return d; }
 #endif
-  return d; }
+  v16 v = (v16){} + (u8)c; u8 *e = a + n - 16; do { *(v16 *)a = v; a += 16; } while (a < e); *(v16 *)e = v; return d; }
 void *memmove(void *d, const void *s, uz n) { u8 *a = d; const u8 *b = s; if (a <= b || a >= b + n) return memcpy(d, s, n); while (n--) a[n] = b[n]; return d; }
 int memcmp(const void *x, const void *y, uz n) { const u8 *a = x, *b = y; while (n >= 8 && *(const u64 *)a == *(const u64 *)b) a += 8, b += 8, n -= 8; for (; n--; a++, b++) if (*a != *b) return *a - *b; return 0; }
 HOT void copy(u8 *d, const u8 *s, u64 n) {                          /* short copies without a call */
   if (n > 32) { memcpy(d, s, n); return; }
-  if (n >= 16) { __uint128_t a, b; __builtin_memcpy(&a, s, 16); __builtin_memcpy(&b, s + n - 16, 16); __builtin_memcpy(d, &a, 16); __builtin_memcpy(d + n - 16, &b, 16); return; }
-  if (n >= 8) { u64 a, b; __builtin_memcpy(&a, s, 8); __builtin_memcpy(&b, s + n - 8, 8); __builtin_memcpy(d, &a, 8); __builtin_memcpy(d + n - 8, &b, 8); return; }
-  while (n--) *d++ = *s++; }
+  if (n > 16) { v16 a = *(const v16 *)s, b = *(const v16 *)(s + n - 16); *(v16 *)d = a; *(v16 *)(d + n - 16) = b; return; }
+  tiny(d, s, n); }
 
 /* ---- output through one static buffer; the same writers build strings in memory */
 #define OB 8192

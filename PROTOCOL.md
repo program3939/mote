@@ -20,3 +20,15 @@ Diese Sammlungen waren dem Namen nach und in groben Zügen vorher bekannt. Quell
 4. Gleiche Datenstrukturen und Algorithmen. Weicht Mote ab, wird das genannt und die Rust-Fassung angeglichen.
 5. Berichtet werden geometrisches Mittel, Median, Spannweite, alle Einzelwerte und die Laufschwankung.
 6. Tokens: o200k-Tokenizer, Kommentare entfernt.
+
+## Nachtrag: zweite Testrunde (festgelegt vor dem Öffnen)
+Die erste Testrunde ist gemessen (Tag `testergebnis`, `holdout/frozen.json`). Danach wurden allgemeine Schwächen behoben, dabei waren die zehn Aufgaben bekannt; sie zählen ab jetzt als Entwicklungsaufgaben.
+
+Neue Testaufgaben, erst nach dem Einfrieren (Tag `eingefroren2`) geöffnet:
+- bddicken/languages
+- frol/completely-unscientific-benchmarks
+- niklas-heer/speed-comparison
+- jabbalaci/SpeedTests
+- drujensen/fib
+
+Regeln wie oben. Es zählt jede Aufgabe mit Rust-Fassung. Gibt es mehrere Rust-Fassungen, zählt die gewöhnliche (ohne handgeschriebenes SIMD, ohne Threads, ohne `unsafe`); schnellere Fassungen werden zusätzlich genannt. Sammlungen, die nicht erreichbar sind, werden genannt.
