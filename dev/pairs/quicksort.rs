@@ -1,0 +1,2 @@
+fn qs(a:&mut Vec<i64>,mut l:i64,mut r:i64){ while l<r { let p=a[((l+r)/2) as usize]; let (mut i,mut j)=(l,r); while i<=j { while a[i as usize]<p {i+=1;} while a[j as usize]>p {j-=1;} if i<=j { a.swap(i as usize,j as usize); i+=1; j-=1; } } if j-l<r-i { qs(a,l,j); l=i; } else { qs(a,i,r); r=j; } } }
+fn main(){ let mut x:i64=1; let mut a=Vec::new(); for _ in 0..3000000 { x=(x*1103515245+12345)%(1<<31); a.push(x); } let n=a.len() as i64; qs(&mut a,0,n-1); println!("{} {} {}",a.windows(2).all(|w|w[0]<=w[1]) as i32,a[0],a[1500000]); }

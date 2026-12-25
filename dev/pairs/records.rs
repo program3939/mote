@@ -1,0 +1,5 @@
+use std::collections::HashMap;
+#[derive(Clone)] struct P{name:String,age:i64,score:f64}
+fn main(){ let mut x:i64=5; let mut r=||{ x=(x*1103515245+12345)%(1<<31); x/1024 }; let mut a:Vec<P>=(0..300000).map(|_|{ let n=format!("user{}",r()%100000); let g=18+r()%60; P{name:n,age:g,score:(r()%1000) as f64/10.0} }).collect(); a.sort_by(|p,q|p.age.cmp(&q.age).then_with(||p.name.cmp(&q.name))); println!("{} {}",a[0].name,a[a.len()-1].name);
+ let mut g:HashMap<i64,Vec<&P>>=HashMap::new(); for p in &a { g.entry(p.age).or_default().push(p); } let mut ks:Vec<_>=g.keys().copied().collect(); ks.sort(); let mut t=0.0; for k in ks { let q=&g[&k]; t+=q.iter().map(|p|p.score).fold(f64::MIN,f64::max)*q.len() as f64; } println!("{}",t);
+ let mut c:HashMap<&str,f64>=HashMap::new(); for p in &a { *c.entry(&p.name).or_insert(0.0)+=p.score; } let mut b:Vec<_>=c.keys().copied().collect(); b.sort_by(|k,l|c[l].partial_cmp(&c[k]).unwrap().then_with(||k.cmp(l))); for k in &b[..3] { println!("{} {:.1}",k,c[k]); } }

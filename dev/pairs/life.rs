@@ -1,0 +1,3 @@
+fn main(){ let n=400i64; let mut x:i64=3; let mut g=vec![vec![0u8;n as usize];n as usize]; for i in 0..n as usize { for j in 0..n as usize { x=(x*1103515245+12345)%(1<<31); g[i][j]=(x/65536%3==0) as u8; } }
+ for _ in 0..100 { let mut h=vec![vec![0u8;n as usize];n as usize]; for i in 0..n { for j in 0..n { let mut c=0; for a in -1..2 { for b in -1..2 { if a!=0||b!=0 { c+=g[((i+a+n)%n) as usize][((j+b+n)%n) as usize]; } } } h[i as usize][j as usize]=(c==3||c==2&&g[i as usize][j as usize]!=0) as u8; } } g=h; }
+ println!("{}",g.iter().map(|r|r.iter().map(|&x|x as i64).sum::<i64>()).sum::<i64>()); }

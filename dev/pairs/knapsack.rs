@@ -1,0 +1,1 @@
+fn main(){ let (n,c)=(300usize,200000usize); let mut x:i64=9; let mut w=vec![]; let mut v=vec![]; for _ in 0..n { x=(x*1103515245+12345)%(1<<31); w.push((x/1024%1000+1) as usize); x=(x*1103515245+12345)%(1<<31); v.push(x/1024%1000); } let mut d=vec![0i64;c+1]; for i in 0..n { for j in (w[i]..=c).rev() { d[j]=d[j].max(d[j-w[i]]+v[i]); } } println!("{}",d[c]); }

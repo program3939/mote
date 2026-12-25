@@ -1,0 +1,2 @@
+use std::collections::HashMap;
+fn main(){ let mut x:i64=1; let mut s=String::new(); for _ in 0..300000 { x=(x*1103515245+12345)%(1<<31); s.push((b'a'+(x/65536%6) as u8) as char); } let mut c:HashMap<&str,i64>=HashMap::new(); for i in 0..s.len()-5 { *c.entry(&s[i..i+6]).or_insert(0)+=1; } println!("{}",c.len()); let mut b:Vec<_>=c.keys().copied().collect(); b.sort_by(|k,l|c[l].cmp(&c[k]).then_with(||k.cmp(l))); for k in &b[..3] { println!("{} {}",k,c[k]); } }

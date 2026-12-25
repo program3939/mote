@@ -1,0 +1,2 @@
+struct P{x:f64,y:f64,vx:f64,vy:f64}
+fn main(){ let mut s:i64=1; let mut r=||{ s=(s*1103515245+12345)%(1<<31); s as f64/2147483648.0 }; let mut a:Vec<P>=(0..10000).map(|_|P{x:r(),y:r(),vx:r()-0.5,vy:r()-0.5}).collect(); for _ in 0..1000 { for p in a.iter_mut() { p.x+=p.vx*0.01; p.y+=p.vy*0.01; if p.x<0.0||p.x>1.0 {p.vx=-p.vx;} if p.y<0.0||p.y>1.0 {p.vy=-p.vy;} } } println!("{:.6}",a.iter().map(|p|p.x+p.y).sum::<f64>()); }
