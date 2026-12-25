@@ -26,16 +26,47 @@ t('n=70\ns=[1]*(n+1)\nfor i in 2..=sqrt n,s[i]: for j in i*i..=n by i: s[j]=0\ns
 t('a=[0]*3\nb=[[0]*2 ]*1\nc=[i<2: [0]*3]\nc[1][2]=5\nc\na+[1,2]', '0 0 0\n0 0 5\n0 0 0 1 2'); t('a=[5,3,9]\nfor i,x in a: i,x\nsort x in a: -x\nsort i<3: a[i]\nargmin a,argmax a\nargmax x in a: -x', '0 5\n1 3\n2 9\n9 5 3\n1 0 2\n1 2\n3')
 t('a=[x in [5,6,7],x!=6: x*2]\na\n[i<3,i!=1: i]\nrev a\n5 in a,10 in a', '10 14\n0 2\n14 10\n0 1'); t('b=u8[4]\nb[1]=255\nb[2]=256\nb\nf=f32[2]\nf[0]=.1\nf[0]', '0 255 0 0\n0.10000000149011612')
 t('max x in [1]: x\nmax x in [1],x>5: x', '1\nerror in line 2: empty list'); t('a=[1,2]\nfor i<3: a[i]=7\na', 'error in line 2: index out of range'); t('n=arg\na=[0]*5\nfor i<n:\n if i<5: a[i]=i\nsum a', '10', '', ('9',))
-t('x=0\n1//x', 'error in line 2: division by zero'); t('a=[]\npop a', None); t('sort ["pear","fig","apple","figs",""]\nsort [2.5,-1.0,0.0]', ' apple fig figs pear\n-1 0 2.5'); t('a=[(2,"b"),(1,"z"),(2,"a")]\nsort a\nfor n,s in a: n,s\na[1][1]', '1 z\n2 a\n2 b\n2 b\n1 z\n2 a\nz')
+t('x=len args\n1//x', 'error in line 2: division by zero'); t('a=[]\npop a', None); t('sort ["pear","fig","apple","figs",""]\nsort [2.5,-1.0,0.0]', ' apple fig figs pear\n-1 0 2.5'); t('a=[(2,"b"),(1,"z"),(2,"a")]\nsort a\nfor n,s in a: n,s\na[1][1]', '1 z\n2 a\n2 b\n2 b\n1 z\n2 a\nz')
 # --- strings
 t('s="hello world"\nlen s,s[0],s[-1],s[1:4],s[:2],s[6:]\ns.upper(),s.replace("o","0"),s.find("wor"),s.find("x")\n"wor" in s,"x" in s\ns.split(),len s.split("l")\n"a,b,,c".split(",").join("-")\ns*2\ns+"!"==("hello world"+"!")', '11 104 100 ell he world\nHELLO WORLD hell0 w0rld 6 -1\n1 0\nhello world 4\na-b--c\nhello worldhello world\n1')
 t('trim "  x y \\n",starts("abc","ab"),ends("abc","bc"),rev "abc",chr 65,str 5+"x",bytes([72,105])\n"a"<"b","abc"<"abd","ab"<"a"\nfor c in "hi": c\nx=5\n"{{{x}}} {x>3?"y":"n"}"', 'x y 1 1 cba A 5x Hi\n1 1 0\n104\n105\n{5} y')
 t('s=""\nfor i<5: s+=str i\ns\nt=s\ns+="a"\nt+="b"\ns,t', '01234\n01234a 01234b'); t('"caf\u00e9",len "\u00e9"', 'caf\u00e9 2'); t('s="abc"\ns[3]', 'error in line 2: index out of range'); t('int "12a"', 'error in line 1: not a number')
 # --- maps
 t('m={}\nm["a"]=1\nm["b"]+=2\nm["a"]+=5\nm["a"],m["b"],m["zz"],len m\n"a" in m,"q" in m\nfor k in sort keys m: k,m[k]\ndel(m,"a")\nlen m,m["a"]\nm', '6 2 0 2\n1 0\na 6\nb 2\n1 0\nb 2')
-t('m={i<0: 1}' if 0 else 'm={3:"x",5:"y"}\nm[3]+m[5],keys m,vals m\nsort k in m: -k', 'xy 3 5 x y\n5 3'); t('m={}\nfor i<1000: m[i*7919%1009]=i\nsum k in m: m[k]\nfor i<500: del(m,i)\nlen m,sum keys m\nfor i<1000: m[i]+=1\nlen m', None)
+t('m={i<0: 1}' if 0 else 'm={3:"x",5:"y"}\nm[3]+m[5],sort keys m,sort vals m\nsort k in m: -k', 'xy 3 5 x y\n5 3'); t('m={}\nfor i<1000: m[i*7919%1009]=i\nsum k in m: m[k]\nfor i<500: del(m,i)\nlen m,sum keys m\nfor i<1000: m[i]+=1\nlen m', None)
 t('m={}\nm[1,2]=5\nm[2,1]+=3\nm[1,2],m[2,1],m[0,0],(1,2) in m\ng={}\nfor w in ["a","bb","cc","d"]: \n if not len w in g: g[len w]=[]\n g[len w]+=w\ng[1],g[2]', '5 3 0 1\na d bb cc')
 t('m={}\nfor l in lines:\n for w in l.split(): m[w]+=1\nfor w in sort(k in m: (-m[k],k)): "{w} {m[w]}"', 'b 3\na 2\nc 2\ndd 1', 'b a b  c\nc b dd\n a')
+t('''m={}
+o=[0]*500
+x=1
+bad=0
+for t<60000:
+ x=(x*1103515245+12345)%2**31
+ k=x>>8&255
+ q=x>>20&3
+ if q==0:
+  del(m,k*7)
+  o[k]=0
+ else:
+  m[k*7]+=q
+  o[k]+=q
+ if t%5000==0: for i<256: bad+=m[i*7]!=o[i]
+bad,len m==(count i<256: o[i]),sum(k in m: m[k])==sum o
+s={}
+for t<20000:
+ x=(x*1103515245+12345)%2**31
+ k="k{x>>8&127}"
+ if x>>20&1: s[k]+=1
+ else: del(s,k)
+ if t%1000==0: bad+=count(k in s: s[k]<1)
+bad
+t={}
+for i<30: for j<30: t[i,j]=i*j
+for i<30: del(t,(i,i))
+len t,sum k,v in t: v
+u=copy t
+del(u,(1,2))
+len t,len u,(1,2) in t,(1,2) in u''', '0 1 1\n0\n870 180670\n870 869 1 0')
 # --- structs
 t('struct Node l r\nmk(d)=d?Node(mk(d-1),mk(d-1)):Node(nil,nil)\nck(n)=n.l?1+ck(n.l)+ck(n.r):1\nck(mk(10))\nsum i<20: ck(mk(i%5))', '2047\n%d' % sum(2**(i % 5+1)-1 for i in range(20)))
 t('struct Tree v l r\nins(t,x)=\n if t==nil: return Tree(x,nil,nil)\n if x<t.v: t.l=ins(t.l,x)\n else: t.r=ins(t.r,x)\n t\nwalk(t)=\n if t:\n  walk(t.l)\n  t.v\n  walk(t.r)\nt=nil\nfor x in [3,1,2,9,5]: t=ins(t,x)\nwalk(t)', '1\n2\n3\n5\n9')

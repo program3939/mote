@@ -3,7 +3,7 @@ import os, sys, subprocess, json, math
 R = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); D = os.environ['MOTE_TMP']+'/d2'; os.makedirs(D+'/src/bin', exist_ok=True); P = os.environ['PLB']+'/bench/algorithm'
 T = {'nsieve': ('nsieve', '1', '12'), 'binarytrees': ('binarytrees', '3', '18'), 'merkletrees': ('merkletrees', '1', '17'), 'nbody': ('nbody', '1', '5000000'), 'spectral': ('spectral-norm', '2', '4000'), 'fasta': ('fasta', '1c', '2500000'), 'knucleotide': ('knucleotide', '8', P+'/knucleotide/2500000_in'),
      'fannkuch': ('fannkuch-redux', '1', '10'), 'mandelbrot': ('mandelbrot', '8', '1000'), 'pidigits': ('pidigits', '1', '4000'), 'edigits': ('edigits', '1', '100000'), 'lru': ('lru', '1', '1000 1000000')}
-def once(exe, a): r = subprocess.run([D+'/meas', '/dev/null', exe]+a, capture_output=True); w, c, m, st = map(int, r.stderr.split()[-4:]); return w/1e6, m, r.stdout if st == 0 else b'exit %d' % st
+def once(exe, a): r = subprocess.run(['timeout', '20', D+'/meas', '/dev/null', exe]+a, capture_output=True); r.stderr = r.stderr if r.returncode == 0 else b'99000000000 0 0 9'; w, c, m, st = map(int, r.stderr.split()[-4:]); return w/1e6, m, r.stdout if st == 0 else b'exit %d' % st
 if __name__ == '__main__':
     s = open(R+'/v1/bench/meas.c').read().replace('char *a[] = {av[2], 0};', 'char **a = av + 2;'); open(D+'/m.c', 'w').write(s); subprocess.run(['clang', '-O2', '-nostdlib', '-static', '-fno-builtin', '-fno-stack-protector', D+'/m.c', '-o', D+'/meas'], check=True)
     if not os.path.exists(D+'/target') or '--rust' in sys.argv:

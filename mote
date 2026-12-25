@@ -10,6 +10,7 @@ import sys, os, subprocess, tempfile, re, struct
 HERE = os.path.dirname(os.path.realpath(__file__)); sys.path.insert(0, HERE); sys.dont_write_bytecode = True
 from parse import parse, Err
 from infer import Infer
+from rect import flatten
 from gen import Gen
 sys.setrecursionlimit(20000)
 class Opt: pass
@@ -25,7 +26,9 @@ def target(cpu, triple):
     o.vb = 64 if '+avx512dq' in f and '+avx512vl' in f else 32 if '+avx2' in f else 16 if '+sse2' in f or '+neon' in f else 0
     o.cflags = a[1:]+o.mflag; _cache[cpu, triple] = o; return o
 def compile_ir(src, o, path='.'):
-    main, p = parse(src, path); return Gen(Infer(main, p).run(), o)
+    main, p = parse(src, path); inf = Infer(main, p).run()
+    if flatten(inf): inf = Infer(main, p, True).run()
+    return Gen(inf, o)
 def build(src, out, cpu='native', triple=None, small=False, irout=None, path='.', asm=None, stress=False):
     o = target(cpu, triple); o.small = small; g = compile_ir(src, o, path); ir = g.run()
     if irout: open(irout, 'w').write(ir)

@@ -65,9 +65,10 @@ def split(body, keep, params):
     block(body, [])
 
 class Infer:
-    def __init__(s, main, p):
+    def __init__(s, main, p, again=False):
         s.p = p; s.funcs = p.funcs; s.insts = {k: [] for k in p.funcs}; s.fields = {n: {f: C() for f in fs} for n, fs in p.structs.items()}; s.shared = set(); s.shrinks = s.guess = s.open = False
         s.main = Inst(dict(name='main', ps=[], body=main, locals=p.assigned, ln=0), 'main'); s.gl = p.assigned
+        if again: return
         used = {n.a[0] for f in p.funcs.values() for n in walk(f['body']) if n.k == 'var' and n.a[0] not in f['locals']} | {x for f in p.funcs.values() for n in walk(f['body']) if n.k in ('set', 'aug') for t in (n.a[0] if n.k == 'set' else [n.a[0]]) for x in ([t.a[0]] if t.k == 'var' else []) if x not in f['locals']}
         split(main, used, [])
         for f in list(p.funcs.values()): split(f['body'], {n for n in used if n not in f['locals']}, f['ps']); s.fixtail(f)
@@ -338,6 +339,11 @@ class Infer:
         if k == 'lit':
             r = s.site(e, 'L', 1)
             for x in a[0]: s.flow(r.a[0], s.t(x), x)
+            return r
+        if k == 'mlit':
+            r = s.site(e, 'X', 1)
+            for x in a[0]:
+                for y in x.a[0]: s.flow(r.a[0], s.t(y), y)
             return r
         if k == 'map':
             r = s.site(e, 'M', 2)
