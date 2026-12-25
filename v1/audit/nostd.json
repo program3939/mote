@@ -1,0 +1,257 @@
+{
+ "hello": {
+  "std": 303360,
+  "mote": 399,
+  "nostd3": 1218,
+  "nostdz": 300,
+  "lean3": 1218,
+  "leanz": 300,
+  "rss": {
+   "std": 2028,
+   "no_std": 24,
+   "mote": 44
+  },
+  "t_nostd": 0.000340048,
+  "t_mote": 0.000239802
+ },
+ "sumdiv": {
+  "std": 304704,
+  "mote": 1087,
+  "nostd3": 3822,
+  "nostdz": 2933,
+  "lean3": 1325,
+  "leanz": 837,
+  "rss": {
+   "std": 1992,
+   "no_std": 28,
+   "mote": 28
+  },
+  "t_nostd": 0.24766528,
+  "t_mote": 0.175024066
+ },
+ "mandel": {
+  "std": 304624,
+  "mote": 2831,
+  "nostd3": 3678,
+  "nostdz": 3045,
+  "lean3": 989,
+  "leanz": 629,
+  "rss": {
+   "std": 2024,
+   "no_std": 28,
+   "mote": 44
+  },
+  "t_nostd": 1.097804849,
+  "t_mote": 0.134127832
+ },
+ "collatz": {
+  "std": 304384,
+  "mote": 2687,
+  "nostd3": 3486,
+  "nostdz": 2997,
+  "lean3": 973,
+  "leanz": 886,
+  "rss": {
+   "std": 2008,
+   "no_std": 32,
+   "mote": 28
+  },
+  "t_nostd": 0.588135409,
+  "t_mote": 0.113151222
+ },
+ "primes": {
+  "std": 304520,
+  "mote": 3023,
+  "nostd3": 3593,
+  "nostdz": 2905,
+  "lean3": 1065,
+  "leanz": 953,
+  "rss": {
+   "std": 1992,
+   "no_std": 40,
+   "mote": 28
+  },
+  "t_nostd": 1.364261858,
+  "t_mote": 0.361978888
+ },
+ "sieve": {
+  "std": 304936,
+  "mote": 1571,
+  "nostd3": 4248,
+  "nostdz": 3401,
+  "lean3": 1832,
+  "leanz": 1401,
+  "rss": {
+   "std": 99692,
+   "no_std": 97664,
+   "mote": 12236
+  },
+  "t_nostd": 0.826364145,
+  "t_mote": 0.33910381
+ },
+ "matmul": {
+  "std": 326976,
+  "mote": 3237,
+  "nostd3": 23136,
+  "nostdz": 18800,
+  "lean3": 3888,
+  "leanz": 2591,
+  "rss": {
+   "std": 25480,
+   "no_std": 23424,
+   "mote": 23472
+  },
+  "t_nostd": 0.298280743,
+  "t_mote": 0.042825276
+ },
+ "spectral": {
+  "std": 327968,
+  "mote": 7839,
+  "nostd3": 25008,
+  "nostdz": 19272,
+  "lean3": 5760,
+  "leanz": 3904,
+  "rss": {
+   "std": 2088,
+   "no_std": 116,
+   "mote": 112
+  },
+  "t_nostd": 0.171895419,
+  "t_mote": 0.075286311
+ },
+ "nbody": {
+  "std": 329432,
+  "mote": 3663,
+  "nostd3": 25312,
+  "nostdz": 17936,
+  "lean3": 5926,
+  "leanz": 2433,
+  "rss": {
+   "std": 2020,
+   "no_std": 44,
+   "mote": 28
+  },
+  "t_nostd": 0.201008282,
+  "t_mote": 0.225199707
+ },
+ "edit": {
+  "std": 316600,
+  "mote": 5192,
+  "nostd3": 8008,
+  "nostdz": 7016,
+  "lean3": 5752,
+  "leanz": 5128,
+  "rss": {
+   "std": 2156,
+   "no_std": 180,
+   "mote": 244
+  },
+  "t_nostd": 0.842582277,
+  "t_mote": 0.060556817
+ },
+ "queens": {
+  "std": 304400,
+  "mote": 815,
+  "nostd3": 3470,
+  "nostdz": 3029,
+  "lean3": 696,
+  "leanz": 529,
+  "rss": {
+   "std": 2012,
+   "no_std": 28,
+   "mote": 24
+  },
+  "t_nostd": 0.038679193,
+  "t_mote": 0.038297398
+ },
+ "life": {
+  "std": 307120,
+  "mote": 2479,
+  "nostd3": 6496,
+  "nostdz": 6368,
+  "lean3": 4256,
+  "leanz": 4464,
+  "rss": {
+   "std": 4040,
+   "no_std": 2084,
+   "mote": 1996
+  },
+  "t_nostd": 1.525023942,
+  "t_mote": 0.046752045
+ },
+ "ints": {
+  "std": 315904,
+  "mote": 2496,
+  "nostd3": 12136,
+  "nostdz": 8944,
+  "lean3": 9440,
+  "leanz": 7336,
+  "rss": {
+   "std": 52816,
+   "no_std": 50692,
+   "mote": 108
+  },
+  "t_nostd": 0.22970236,
+  "t_mote": 0.033133058
+ },
+ "median": {
+  "std": 320904,
+  "mote": 4624,
+  "nostd3": 17200,
+  "nostdz": 15040,
+  "lean3": 14568,
+  "leanz": 13336,
+  "rss": {
+   "std": 91904,
+   "no_std": 89884,
+   "mote": 41080
+  },
+  "t_nostd": 0.292620356,
+  "t_mote": 0.05972407
+ },
+ "sort": {
+  "std": 321312,
+  "mote": 6504,
+  "nostd3": 17560,
+  "nostdz": 15088,
+  "lean3": 14984,
+  "leanz": 13344,
+  "rss": {
+   "std": 91884,
+   "no_std": 89884,
+   "mote": 41104
+  },
+  "t_nostd": 0.295007886,
+  "t_mote": 0.145930015
+ },
+ "words": {
+  "std": 331184,
+  "mote": 5073,
+  "nostd3": 23248,
+  "nostdz": 17696,
+  "lean3": 17536,
+  "leanz": 14504,
+  "rss": {
+   "std": 48968,
+   "no_std": 48544,
+   "mote": 11276
+  },
+  "t_nostd": 0.413064667,
+  "t_mote": 0.097019855
+ },
+ "fib": {
+  "std": 304288,
+  "mote": 591,
+  "nostd3": 3358,
+  "nostdz": 2949,
+  "lean3": 621,
+  "leanz": 472,
+  "rss": {
+   "std": 2020,
+   "no_std": 28,
+   "mote": 200
+  },
+  "t_nostd": 0.870992981,
+  "t_mote": 0.00045128
+ }
+}

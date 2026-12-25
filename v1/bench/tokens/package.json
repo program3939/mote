@@ -1,0 +1,1 @@
+{"name":"mote-tokens","private":true,"type":"module","dependencies":{"@anthropic-ai/tokenizer":"*","gpt-tokenizer":"*","llama3-tokenizer-js":"*","mistral-tokenizer-js":"*"}}

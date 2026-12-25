@@ -1,0 +1,206 @@
+{
+ "hello": {
+  "mote": {
+   "insns": 264,
+   "size": 416,
+   "out": "Hello, world!"
+  },
+  "rust": {
+   "insns": 4981,
+   "size": 348056,
+   "out": "Hello, world!"
+  }
+ },
+ "sumdiv": {
+  "mote": {
+   "insns": 210000451,
+   "size": 558,
+   "out": "23333331666668"
+  },
+  "rust": {
+   "insns": 220005701,
+   "size": 348928,
+   "out": "23333331666668"
+  }
+ },
+ "mandel": {
+  "mote": {
+   "insns": 43148296,
+   "size": 646,
+   "out": "3288753"
+  },
+  "rust": {
+   "insns": 46613673,
+   "size": 348992,
+   "out": "3288753"
+  }
+ },
+ "collatz": {
+  "mote": {
+   "insns": 16729932,
+   "size": 540,
+   "out": "26623"
+  },
+  "rust": {
+   "insns": 16435039,
+   "size": 348896,
+   "out": "26623"
+  }
+ },
+ "primes": {
+  "mote": {
+   "insns": 14678629,
+   "size": 530,
+   "out": "9592"
+  },
+  "rust": {
+   "insns": 17189228,
+   "size": 348976,
+   "out": "9592"
+  }
+ },
+ "sieve": {
+  "mote": {
+   "insns": 81577797,
+   "size": 1726,
+   "out": "216816"
+  },
+  "rust": {
+   "insns": 124936441,
+   "size": 349208,
+   "out": "216816"
+  }
+ },
+ "matmul": {
+  "mote": {
+   "insns": 13291164,
+   "size": 1202,
+   "out": "11148325.000000000"
+  },
+  "rust": {
+   "insns": 17377706,
+   "size": 364456,
+   "out": "11148325.000000000"
+  }
+ },
+ "spectral": {
+  "mote": {
+   "insns": 18485072,
+   "size": 1328,
+   "out": "1.274223601"
+  },
+  "rust": {
+   "insns": 17721316,
+   "size": 364696,
+   "out": "1.274223601"
+  }
+ },
+ "nbody": {
+  "mote": {
+   "insns": 20850902,
+   "size": 3662,
+   "out": "-0.169075164\n-0.169078071"
+  },
+  "rust": {
+   "insns": 29658609,
+   "size": 366264,
+   "out": "-0.169075164\n-0.169078071"
+  }
+ },
+ "edit": {
+  "mote": {
+   "insns": 39742008,
+   "size": 1242,
+   "out": "774"
+  },
+  "rust": {
+   "insns": 46271506,
+   "size": 360344,
+   "out": "774"
+  }
+ },
+ "queens": {
+  "mote": {
+   "insns": 260218,
+   "size": 730,
+   "out": "352"
+  },
+  "rust": {
+   "insns": 330757,
+   "size": 348992,
+   "out": "352"
+  }
+ },
+ "life": {
+  "mote": {
+   "insns": 56853604,
+   "size": 1064,
+   "out": "0"
+  },
+  "rust": {
+   "insns": 111774353,
+   "size": 350448,
+   "out": "0"
+  }
+ },
+ "ints": {
+  "mote": {
+   "insns": 31273014,
+   "size": 1418,
+   "out": "-46939996696"
+  },
+  "rust": {
+   "insns": 49918633,
+   "size": 359832,
+   "out": "-46939996696"
+  }
+ },
+ "median": {
+  "mote": {
+   "insns": 38553212,
+   "size": 2364,
+   "out": "-1152956"
+  },
+  "rust": {
+   "insns": 92855772,
+   "size": 364168,
+   "out": "-1152956"
+  }
+ },
+ "sort": {
+  "mote": {
+   "insns": 50500681,
+   "size": 2818,
+   "out": "1003363454"
+  },
+  "rust": {
+   "insns": 94455751,
+   "size": 364168,
+   "out": "1003363454"
+  }
+ },
+ "words": {
+  "mote": {
+   "insns": 34268127,
+   "size": 2988,
+   "out": "hq 8016\noi 6018\ncnebjeemilba 4713\nh 3989\nusjg 3874\ne 3528\nlosdi 3469\na 3451\nhardcbvduvos 2976\ns 2914"
+  },
+  "rust": {
+   "insns": 140370636,
+   "size": 374192,
+   "out": "hq 8016\noi 6018\ncnebjeemilba 4713\nh 3989\nusjg 3874\ne 3528\nlosdi 3469\na 3451\nhardcbvduvos 2976\ns 2914"
+  }
+ },
+ "fib": {
+  "mote": {
+   "insns": 2271,
+   "size": 608,
+   "out": "75025"
+  },
+  "rust": {
+   "insns": 2751183,
+   "size": 348936,
+   "out": "75025"
+  }
+ }
+}

@@ -1,0 +1,1 @@
+(tally words)[:10]
