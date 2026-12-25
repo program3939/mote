@@ -1,0 +1,3 @@
+use std::collections::HashMap;
+struct A{#[allow(dead_code)]id:i64,bal:i64,hist:Vec<i64>}
+fn main(){ let mut x:i64=1; let mut r=||{ x=(x*1103515245+12345)%(1<<31); x/65536 }; let mut m:HashMap<String,A>=HashMap::new(); for i in 0..20000 { m.insert(format!("acc{}",i),A{id:i,bal:1000,hist:vec![]}); } let mut f=0; for i in 0..1000000 { let a=format!("acc{}",r()%20000); let b=format!("acc{}",r()%20000); let v=r()%300; let s=m.get_mut(&a).unwrap(); if s.bal>=v { s.bal-=v; if i%50==0 {s.hist.push(v);} m.get_mut(&b).unwrap().bal+=v; } else {f+=1;} } println!("{} {} {} {}",f,m.values().map(|a|a.bal).sum::<i64>(),m.values().map(|a|a.bal).max().unwrap(),m.values().map(|a|a.hist.len()).sum::<usize>()); }

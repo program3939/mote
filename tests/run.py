@@ -8,7 +8,7 @@ def t(src, want, inp='', args=()): T.append((src.strip('\n')+'\n', want, inp, ar
 t('-7//2,-7%2,7%-2,7//-2,-8//4,(-9)%4', '-4 1 -1 -4 -2 3'); t('x=-7\ny=2\nz=-2\nx//y,x%y,-x%z,-x//z', '-4 1 -1 -4'); t('1.5*2,2**-1,2**.5,10/4,1e3', '3 0.5 1.4142135623730951 2.5 1000')
 t('0.1+0.2,1/3,1e21,1e300,5e-324,1.7976931348623157e308,123456789.125,1e-7,100.0', '0.30000000000000004 0.3333333333333333 1000000000000000000000 1'+'0'*300+' 0.'+'0'*323+'5 17976931348623157'+'0'*292+' 123456789.125 0.0000001 100')
 t('"{3.14159:.2} {2.5:.0} {1.005:.2} {-0.5:.1} {1e15:.3} {0.125:.2} {12345.678:12.1}|{7:4}|{7:04}|{-7:05}|{255:x} {255:X} {5:b}|{"ab":5}|{"ab":>5}|"', '3.14 2 1.00 -0.5 1000000000000000.000 0.12      12345.7|   7|0007|-0007|ff FF 101|ab   |   ab|')
-t('ones 255,abs(-4),int 3.9,sqrt 16,floor(-2.5),ceil(2.1),int(-2.5)', '8 4 3 4 -3 3 -2'); t('exp 1.0,log 10.0,sin 1.0,cos 1.0,atan2(1,2),pow(2,.5)', None)
+t('ones 255,abs(-4),int 3.9,sqrt 16,floor(-2.5),ceil(2.1),int(-2.5)', '8 4 3 4 -3 3 -2'); t('"{exp 1.0:.12} {log 10.0:.12} {sin 1.0:.12} {cos 1.0:.12} {atan2(1,2):.12} {pow(2,.5):.12} {3.7**2.5:.10}"', '2.718281828459 2.302585092994 0.841470984808 0.540302305868 0.463647609001 1.414213562373 26.3332407804')
 t('int "42",int " -17 ",float "2.5e3",float ".5",int("x",7)', '42 -17 2500 0.5 7'); t('float "0.1",float "123456789012345678",float "1e-320",float "179769313486231570000e288",float "4.35"', '0.1 123456789012345680 0.'+'0'*319+'1 17976931348623157'+'0'*292+' 4.35')
 t('x=1<<62\nx,x*2,1<<3|1,7&3^1,~5', '4611686018427387904 -9223372036854775808 9 2 -6'); t('min(3,4,-5),max(1,2.5),min("b","a")', '-5 2.5 a')
 # --- control flow and functions
@@ -271,6 +271,8 @@ t('struct T v k\nd(t)=1+max(0,(len t.k?max(c in t.k: d c):0))\nd T(1,[T(2,[]),T(
 t('struct T v k\nt=T(1,[T(2,[]),T(3,[T(4,[])])])\ns(t)=t.v+sum(c in t.k: s c)\ns t\n', '10')
 # lists that change while others of the same type are cached
 t('f(a)=sum a\nk=[]\nt=0\nfor i<5:\n o=[]\n for j<i: o+=j\n t+=f o\n k+=[o]\nt,len k[3]\nq=[]\nz=[]\nfor i<4:\n q+=i\n z+=[q]\nlen z[0],len z[3]\ng(a)=\n r=[]\n for x in a: r.push(x*2)\n b=r\n r2=copy r\n b.push(1)\n len r,len b,len r2\ng [1,2,3]\nh(a,n)=\n w=[7]\n v=n?h(a,n-1):[1,2]\n for x in v: w+=x\n w[-1]+=1\n w\ny=h([1],3)\ny\nm=h([1],2)\nm+=5\nm[0],y[0],len m,len y\nc=[1,2]\nd=c\nc+=3\nlen d,d[2]\n', '10 3\n4 4\n4 4 3\n7 7 7 7 1 6\n7 7 6 6\n3 3')
+# loops with and without index checks, literal lists on the stack
+t('a=[i<20: i*7%11-5]\nb=[]\nfor i<20: b+=a[i]\nn=len b\ncount(i<n-1: b[i]<0 and b[i+1]>=0)\nsum(i<n: i>0?b[i-1]*b[i]:0)\nsum(i<n: i<n-1 and b[i+1]>0?b[i+1]:1)\ncount(i<n+5: i<n and b[i]>0)\nt=0\nfor i<n+3: if i<n: t+=b[i]\nt\nfor i<n: if b[i]>3: b[i]=3\nmax b\ns="abcabc"\ncount(i<len s: i+1<len s and s[i]==\'a\' and s[i+1]==\'b\')\nfor d in [(1,2),(3,4)]: for x in [d[0],d[1],7]: put "{x} "\n""\nr=[]\nfor q in ["a","b"+"c",str 5]: r+=q\nr\nfor i,x in [9,8,7]: put "{i}{x} "\n""\nfor l in [[1,2],[3]]: len l\nk=0\nfor x in [1,2,3,4]:\n if x==2: continue\n if x==4: break\n k+=x\nk\ncount(i<n+5: i<n+2 and b[i]>0)\n', '7\n-78\n38\n9\n-2\n3\n2\n1 2 7 3 4 7 \na bc 5\n09 18 27 \n2\n1\n4\nerror in line 30: index out of range')
 CFG = {'native': {}, 'small': dict(small=True), 'sse2': dict(cpu='x86-64'), 'stress': dict(stress=True), 'avx2': dict(cpu='x86-64-v3')}
 def job(j):
     (src, want, inp, args), sel = j; res = {}; d = tempfile.mkdtemp()

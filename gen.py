@@ -103,6 +103,7 @@ class Gen:
                     if n.k != 'while' and (n.a[1] if n.k == 'red' else n.a[0])[0].k == 'each': s.window |= s.stream(i, (n.a[1] if n.k == 'red' else n.a[0])[0].a[1])
     def allocs(s, i, x):
         skip = {id(n.a[1][0]) for n in walk(x) if n.k == 'set' and n.a[0][0].k == 'var' and s.vkey(i, n.a[0][0].a[0]) in s.dir}; skip |= {id(q.a[1]) for q in walk(x) if q.k == 'bin' and id(q) in skip}; skip |= {id(r) for q in walk(x) if q.k == 'mlit' and id(q) in skip for r in q.a[0]}
+        skip |= {id(n.a[1]) for n in walk(x) if n.k == 'each' and n.a[1].k == 'lit' and 0 < len(n.a[1].a[0]) <= 32 and not s.o.small}
         skip |= {id(n.a[1][0]) for n in walk(x) if n.k == 'call' and n.a[0] == 'put' and n.a[1][0].k == 'call' and n.a[1][0].a[0] == 'chr'}
         for n in walk(x):
             if id(n) in skip: continue
@@ -902,10 +903,15 @@ class Gen:
                 if idx is not None: idx.append(i if L == '0' and T == '1' else s.op(f'sdiv i64 {s.op(f"sub i64 {i}, {L}")}, {T}'))
                 inner(nx)
                 if idx is not None: idx.pop()
-            p = s.forrange(L, H2, T, step(f), md if not any(q.k != 'if' for q in rest) else '', dn)
-            if lim:                                               # ended before its real end: the next index is the invalid one
-                i = s.op(f'load i64, ptr {p}'); end = s.op(f'icmp sge i64 {i}, {H}')
+            def loop():
+                p = s.forrange(L, H2, T, step(f), md if not any(q.k != 'if' for q in rest) else '', dn)
+                if not lim: return
+                i = s.op(f'load i64, ptr {p}'); end = s.op(f'icmp sge i64 {i}, {H}')          # ended before its real end: the next index is the invalid one
                 for (m, c), ln, e in lim: s.guard(s.op(f'or i1 {end}, {s.op(f"icmp slt i64 {s.op(f"add i64 {s.op(f"mul i64 {i}, {m}") if m > 1 else i}, {c}")}, {ln}")}'), e, 0)
+            soft = s.soften(n, L, H, rest, bnode, asg) if n not in asg and not dn and not region else None
+            if soft:                                              # accesses behind conditions: if all of them fit, a loop without any checks
+                A, B, E = s.lab(), s.lab(), s.lab(); s.br(soft[0], A, B); s.lbl(A); keep = set(s.safe); s.safe |= soft[1]; loop(); s.safe = keep; s.jmp(E); s.lbl(B); loop(); s.jmp(E); s.lbl(E)
+            else: loop()
         else: lb, s.loopbody = s.loopbody, [rest, bnode]; s.each(g, step, put, inner, md if not any(q.k != 'if' for q in rest) else '', region if first else None); s.loopbody = lb
         s.bind = {k: v for k, v in sb.items() if k not in asg}; s.safe = sf
     def each(s, g, step, put, inner, md, region):
@@ -925,6 +931,19 @@ class Gen:
                 if len(ns) == 2: put(ns[0], V('i', i, C('i', 32)))
                 put(ns[-1], s.loadp(s.dirat(k, i, p), ec)); inner(nx)
             return s.forrange('0', str(n), '1', step(f), md)
+        if x.k == 'lit' and c.k == 'L' and 0 < len(x.a[0]) <= 32 and not s.o.small:
+            ec = F(c.a[0]); vs = [s.ex(q) for q in x.a[0]]; t = s.st(ec)[0]; p = s.slot(f'[{len(vs)} x {t}]'); at = lambda i: s.op(f'getelementptr {t}, ptr {p}, i64 {i}'); s.open(region) if region else None
+            for j, q in enumerate(vs): s.storep(at(j), s.fresh(q, ec), ec)
+            des = ec.k == 'T' and not ec.n and len(ns) > 1 and len(ec.a) == len(ns)
+            def f(i, nx):
+                q = s.loadp(at(i), ec)
+                if des:
+                    for n, z, j in zip(ns, ec.a, range(9)): put(n, s.val(s.op(f'extractvalue {s.lt(ec)} {q.r}, {j}'), z))
+                else:
+                    if len(ns) == 2: put(ns[0], V('i', i, C('i', 32)))
+                    put(ns[-1], q)
+                inner(nx)
+            return s.forrange('0', str(len(vs)), '1', step(f), md)
         v = s.ex(x); s.open(region) if region else None
         if c.k == 'S':
             n = s.op(f'lshr i64 {v.r}, 35'); d = s.op(f'getelementptr i8, ptr @H, i64 {s.op(f"and i64 {v.r}, 34359738367")}')
@@ -994,6 +1013,25 @@ class Gen:
                 if id(c) not in seen: seen.add(id(c)); r |= s.growing(c, c.f['body'], seen)
             elif q.k == 'call' and q.a[0] in ('push', 'insert', 'resize'): r.add(show(i.ty.get(id(q.a[1][0]))))
         return r
+    def fixedlen(s, e):
+        """no code in the program can shorten the list, string or matrix e"""
+        c = s.ty(e); return c.k in ('X', 'S') or c.k == 'L' and (not s.inf.shrinks or id(c) not in s.mut)
+    def soften(s, n, L, H, rest, body, asg):
+        """index checks that only some iterations perform: (condition that they can never fail, what it proves), or None"""
+        nodes = list(walk([rest, body]))
+        if s.o.small or s.nokern or s.coldnest or len(nodes) > 120 or any(q.k in ('for', 'while', 'red', 'comp', 'redarr', 'slice') or q.k == 'call' and id(q) in s.i.calls for q in nodes): return None
+        ok = None; keys = set(); grow = None
+        for e in nodes:
+            if e.k != 'idx' or e.a[0].k != 'var' or e.a[0].a[0] in asg or s.ty(e.a[0]).k not in ('L', 'X', 'S') or not s.fixedlen(e.a[0]): continue
+            for d, q in enumerate(e.a[1]):
+                a = e.a[0].a[0]; o = s.offset(q, n)
+                if d and s.ty(e.a[0]).k != 'X' or o is None or (a, d, n, o) in s.safe or (a, d, n, o) in keys: continue
+                if grow is None: grow = s.growing(s.i, [rest, body])
+                dk = s.dir.get(s.vkey(s.i, a))
+                if dk is None and show(s.ty(e.a[0])) in grow: continue
+                v = s.getvar(a) if dk is None else None; ln = str(dk[0][d]) if v is None else s.op(f'lshr i64 {v.r}, 35') if F(v.t).k == 'S' else s.hlen(v.r) if d == 0 else s.op(f'zext i32 {s.hdr(v.r, 3)} to i64')
+                at = lambda i: s.op(f'add i64 {s.op(f"mul i64 {i}, {o[0]}")}, {o[1]}'); c = s.op(f'and i1 {s.op(f"icmp sge i64 {at(L)}, 0")}, {s.op(f"icmp slt i64 {at(s.op(f"sub i64 {H}, 1"))}, {ln}")}'); ok = c if ok is None else s.op(f'and i1 {ok}, {c}'); keys.add((a, d, n, o))
+        return (ok, keys) if keys else None
     def presafe(s, n, g, L, H, rest, body, asg):
         """index checks for a[n+c] that every iteration performs become part of the loop bound.  Returns (array, largest offset, length, expression)"""
         found = {}; lim = []
@@ -1003,7 +1041,7 @@ class Gen:
                 for q in e: scan(q)
                 return
             if not isinstance(e, N): return
-            if e.k == 'idx' and e.a[0].k == 'var' and e.a[0].a[0] not in asg and s.ty(e.a[0]).k in ('L', 'X', 'S') and (s.ty(e.a[0]).k != 'L' or not s.inf.shrinks):
+            if e.k == 'idx' and e.a[0].k == 'var' and e.a[0].a[0] not in asg and s.ty(e.a[0]).k in ('L', 'X', 'S') and s.fixedlen(e.a[0]):
                 for d, q in enumerate(e.a[1]):
                     if d and s.ty(e.a[0]).k != 'X': break
                     o = s.offset(q, n)
@@ -1026,8 +1064,8 @@ class Gen:
         elif rest[0].k == 'rng': scan([q for q in rest[0].a[1:4] if q is not None])
         own = g.a[2]                                             # x<len a, or range inferred from a
         if g.a[1].k == 'num' and g.a[1].a[0] >= 0 and not g.a[4]:
-            if own.k == 'dim' and own.a[0].k == 'var' and own.a[0].a[0] not in asg and (s.ty(own.a[0]).k == 'X' or not s.inf.shrinks): s.safe.add((own.a[0].a[0], own.a[1], n, (1, 0)))
-            if own.k == 'call' and own.a[0] == 'len' and own.a[1][0].k == 'var' and own.a[1][0].a[0] not in asg and (s.ty(own.a[1][0]).k == 'S' or s.ty(own.a[1][0]).k == 'L' and not s.inf.shrinks): s.safe.add((own.a[1][0].a[0], 0, n, (1, 0)))
+            if own.k == 'dim' and own.a[0].k == 'var' and own.a[0].a[0] not in asg and s.fixedlen(own.a[0]): s.safe.add((own.a[0].a[0], own.a[1], n, (1, 0)))
+            if own.k == 'call' and own.a[0] == 'len' and own.a[1][0].k == 'var' and own.a[1][0].a[0] not in asg and s.ty(own.a[1][0]).k in ('L', 'S') and s.fixedlen(own.a[1][0]): s.safe.add((own.a[1][0].a[0], 0, n, (1, 0)))
         grow = s.growing(s.i, [rest, body]) if found else ()
         for (a, d, m), os in found.items():
             if grow and s.dir.get(s.vkey(s.i, a)) is None and show(s.ty(next(iter(os.values()))[0].a[0])) in grow: continue

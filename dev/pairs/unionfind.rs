@@ -1,0 +1,2 @@
+fn find(p:&mut Vec<usize>,mut x:usize)->usize{ while p[x]!=x { p[x]=p[p[x]]; x=p[x]; } x }
+fn main(){ let n=1000000usize; let mut p:Vec<usize>=(0..n).collect(); let mut z=vec![1i64;n]; let mut x:i64=1; let mut c=n; for _ in 0..n*2 { x=(x*1103515245+12345)%(1<<31); let mut a=find(&mut p,(x/8) as usize%n); x=(x*1103515245+12345)%(1<<31); let mut b=find(&mut p,(x/8) as usize%n); if a!=b { if z[a]<z[b] {std::mem::swap(&mut a,&mut b);} p[b]=a; z[a]+=z[b]; c-=1; } } println!("{} {}",c,z.iter().max().unwrap()); }

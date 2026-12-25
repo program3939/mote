@@ -1,0 +1,4 @@
+#[derive(Clone,Copy)] struct E{t:i64,k:i64,v:i64}
+fn up(h:&mut Vec<E>,x:E){ h.push(x); let mut i=h.len()-1; while i>0&&h[(i-1)/2].t>h[i].t { h.swap(i,(i-1)/2); i=(i-1)/2; } }
+fn down(h:&mut Vec<E>)->E{ let l=h.len()-1; h.swap(0,l); let r=h.pop().unwrap(); let mut i=0; let n=h.len(); while 2*i+1<n { let mut c=2*i+1; if c+1<n&&h[c+1].t<h[c].t {c+=1;} if h[i].t<=h[c].t {break;} h.swap(i,c); i=c; } r }
+fn main(){ let mut x:i64=1; let mut r=||{ x=(x*1103515245+12345)%(1<<31); x/65536 }; let mut h=vec![]; for i in 0..1000 { up(&mut h,E{t:r()%1000,k:i%3,v:i}); } let mut n=[0i64;3]; let mut s=0i64; for _ in 0..1000000 { let e=down(&mut h); n[e.k as usize]+=1; s=(s*31+e.v)%1000003; up(&mut h,E{t:e.t+1+r()%500,k:(e.k+e.v)%3,v:e.v}); } println!("{} {} {}",n[0],n[1],n[2]); println!("{} {}",s,h[0].t); }
