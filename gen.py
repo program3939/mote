@@ -77,6 +77,12 @@ class Gen:
             ch = False
             for i in insts:
                 if not i.alloc and s.allocs(i, i.f['body']): i.alloc = ch = True
+        for i in insts: i.quiet = not any(n.k == 'expr' or n.k == 'call' and id(n) not in i.calls and n.a[0] in ('put', 'bytes', 'write', 'exit', 'read') for n in walk(i.f['body']))
+        ch = True
+        while ch:
+            ch = False
+            for i in insts:
+                if i.quiet and not all(c.quiet for c in i.calls.values()): i.quiet = False; ch = True
         def reach(i, seen):
             for c in i.calls.values():
                 if id(c) not in seen: seen[id(c)] = c; reach(c, seen)
@@ -1572,6 +1578,32 @@ class Gen:
         return s.permuted(v.r, keys, n, t)
 
     # ------------------------------------------------------------ calls
+    def joined(s, x, sep):
+        """[..].join(sep) written straight into the new string, when producing the pieces neither allocates nor prints"""
+        gs, b = x.a; i = s.i; calm = lambda q: not s.allocs(i, q) and all(i.calls[id(n)].quiet for n in walk(q) if n.k == 'call' and id(n) in i.calls) and not any(n.k == 'var' and n.a[0] in ('lines', 'words', 'ints', 'line', 'input') and not s.isvar(i, n.a[0]) or n.k in ('block', 'red') for n in walk(q))
+        def can(q):
+            if q.k == 'str': return True
+            if q.k == 'fmt': return all(isinstance(p, bytes) or calm(p[0]) and s.ty(p[0]).k in ('i', 'f', 'S') for p in q.a[0])
+            if q.k == 'cond': return calm(q.a[0]) and can(q.a[1]) and can(q.a[2])
+            if q.k == 'call' and id(q) not in i.calls and q.a[0] in ('chr', 'str'): return calm(q.a[1][0]) and s.ty(q.a[1][0]).k in ('i', 'f', 'S')
+            return s.ty(q).k == 'S' and calm(q)
+        if x.rec or not all(calm(g) for g in gs) or not can(b): return None
+        def out(q):
+            if q.k == 'str': s.call('void', 'rt_puts', f'i64 {s.lit(q.a[0])}')
+            elif q.k == 'fmt':
+                for p in q.a[0]: s.call('void', 'rt_puts', f'i64 {s.lit(p)}') if isinstance(p, bytes) else s.fmt(s.ex(p[0]), p[1])
+            elif q.k == 'cond':
+                A, B, E = s.lab(), s.lab(), s.lab(); s.br(s.b1(s.ex(q.a[0])), A, B); s.lbl(A); out(q.a[1]); s.jmp(E); s.lbl(B); out(q.a[2]); s.jmp(E); s.lbl(E)
+            elif q.k == 'call' and id(q) not in i.calls and q.a[0] == 'chr': s.call('void', 'rt_char', f'i32 {s.op(f"trunc i64 {s.i64(s.ex(q.a[1][0]))} to i32")}')
+            elif q.k == 'call' and id(q) not in i.calls and q.a[0] == 'str': s.fmt(s.ex(q.a[1][0]), '')
+            else: s.call('void', 'rt_puts', f'i64 {s.ex(q).r}')
+        t = s.ex(sep); first = None
+        if t.c not in ('', b''): first = s.slot('i1'); s.e(f'store i1 true, ptr {first}')
+        s.unbind(b); s.call('void', 'rt_sbegin')
+        def f(nx):
+            if first: A, B, E = s.lab(), s.lab(), s.lab(); s.br(s.op(f'load i1, ptr {first}'), A, B); s.lbl(A); s.e(f'store i1 false, ptr {first}'); s.jmp(E); s.lbl(B); s.call('void', 'rt_puts', f'i64 {t.r}'); s.jmp(E); s.lbl(E)
+            out(b)
+        s.gens(gs, f, b); return V('S', s.call('i64', 'rt_send'), C('S'))
     nmath = 0
     def maths(s, f, *v):
         """call of a mathematical function; the first few places get the code itself, which saves the call and lets the loop around it overlap"""
@@ -1603,6 +1635,9 @@ class Gen:
             if f == 'push': v = s.ex(args[1]); h = s.grown(args[0]); s.push(h.r, v, F(h.t)); return VOID
             h = s.grown(args[0]); c = F(h.t); ec = F(c.a[0])
             i = s.i64(s.ex(args[1])); v = s.into(h.r, s.ex(args[2]), ec, c); s.call('void', 'rt_insert', f'i32 {h.r}', f'i64 {i}', f'i64 {s.st(ec)[1]}', f'i64 {e.ln}'); s.storep(s.at(s.hdr(h.r, 0), i, ec), v, ec); return VOID
+        if f == 'join' and args[0].k == 'comp':
+            r = s.joined(*args)
+            if r: return r
         v = [s.ex(x) for x in args]; ln = f'i64 {e.ln}'; S1 = lambda r: V('S', r, SC); B = lambda r: V('b', r, C('i', 1)); fd = C('f')
         if f == 'len':
             x = v[0]; c = F(x.t) if x.t else SC

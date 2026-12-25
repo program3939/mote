@@ -32,3 +32,12 @@ Neue Testaufgaben, erst nach dem Einfrieren (Tag `eingefroren2`) geöffnet:
 - drujensen/fib
 
 Regeln wie oben. Es zählt jede Aufgabe mit Rust-Fassung. Gibt es mehrere Rust-Fassungen, zählt die gewöhnliche (ohne handgeschriebenes SIMD, ohne Threads, ohne `unsafe`); schnellere Fassungen werden zusätzlich genannt. Sammlungen, die nicht erreichbar sind, werden genannt.
+
+## Dritte Testrunde (festgelegt vor dem Öffnen, Schwerpunkt Geschwindigkeit)
+Alle bisherigen Aufgaben und die 30 Programmpaare in `dev/pairs` sind Entwicklungsaufgaben.
+
+Neue Testaufgaben, erst nach dem Einfrieren (Tag `eingefroren3`) geöffnet, bisher nur dem Namen nach bekannt:
+- kostya/LangArena
+- lh3/biofast
+
+Auswahl: Hat eine Sammlung mehr als 16 Aufgaben mit Rust-Fassung, zählen die 16 mit den kleinsten MD5-Werten ihres Aufgabennamens (Kleinbuchstaben). Aufgaben, deren Kern eine fremde C-Bibliothek ist, werden genannt und ebenfalls gezählt. Mote-Programme werden einmal nach dem Rust-Original geschrieben, mit denselben Algorithmen und Datenstrukturen; Fehler im Mote-Programm dürfen behoben werden, am Compiler ändert sich für die Hauptzahl nichts. Nicht ausdrückbare oder falsch rechnende Aufgaben zählen als Fehlschlag.

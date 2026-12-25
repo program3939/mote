@@ -112,7 +112,8 @@ COLD void rt_numw(i64 v, i64 width, int fill, int base) { u8 b[72], *e = b + 72,
 
 COLD __attribute__((noreturn)) void rt_exit(i64 c) { if (we == ob + OB) rt_flush(); for (;;) sys(EXIT, c, 0, 0, 0, 0, 0); }
 static const char *const why[] = {"index out of range", "not a number", "division by zero", "value out of range", "empty list", "cannot open file", "end of input"};
-COLD __attribute__((noreturn)) void rt_trap(i64 code) { rt_flush(); w = ob; we = ob + OB; static const char m[] = "error in line "; rt_puts(MK(m, 14)); rt_num(code >> 4); rt_puts(MK(": ", 2));
+static u8 *sw, *swe;                                                /* string building: redirect the writers into T */
+COLD __attribute__((noreturn)) void rt_trap(i64 code) { if (we != ob + OB) w = sw; rt_flush(); w = ob; we = ob + OB; static const char m[] = "error in line "; rt_puts(MK(m, 14)); rt_num(code >> 4); rt_puts(MK(": ", 2));
   const char *s = why[code & 15]; int n = 0; while (s[n]) n++; rt_puts(MK(s, n)); rt_char('\n'); u8 *p = ob; sys(WRITE, 2, (long)p, w - p, 0, 0, 0); w = ob; for (;;) sys(EXIT, 101, 0, 0, 0, 0, 0); }
 
 /* ---- arenas and regions */
@@ -251,7 +252,6 @@ i64 rt_scmp(u64 a, u64 b) { u64 n = SN(a), m = SN(b); int c = memcmp(SP(a), SP(b
 u64 rt_ssub(u64 s, i64 a, i64 b, i64 line) { i64 n = SN(s); if (a < 0) a += n; if (b < 0) b += n; if (b > n) b = n; if (a < 0) a = 0; (void)line; return b > a ? MK(SP(s) + a, b - a) : 0; }
 u64 rt_srep(u64 s, i64 k) { u64 n = SN(s); if (k <= 0 || !n) return 0; if (n * k >> 29) rt_trap(3); u64 p = newstr(n * k); for (i64 i = 0; i < k; i++) copy((u8 *)p + i * n, SP(s), n); return MK(p, n * k); }
 u64 rt_chr(i64 c) { u64 p = newstr(1); *(u8 *)p = c; return MK(p, 1); }
-static u8 *sw, *swe;                                                /* string building: redirect the writers into T */
 void rt_sbegin(void) { sw = w; swe = we; w = (u8 *)hp; we = (u8 *)PB; }
 u64 rt_send(void) { u64 p = hp, n = (u64)w - p; hp = (u64)w; w = sw; we = swe; return MK(p, n); }
 HOT i64 scan(const u8 *p, u64 n, u8 c) {                             /* position of byte c or n */
