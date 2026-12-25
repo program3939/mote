@@ -257,6 +257,9 @@ t('f()=\n r=[]\n for i<3: r+=[[i,7]]\n r\nq=f()\nq[0]\nq[2]\n', '0 7\n2 7', "x y
 # complete programs of different kinds, expected output from Python
 PD = os.path.dirname(os.path.abspath(__file__))+'/prog/'
 for q in sorted(x[:-3] for x in os.listdir(PD) if x.endswith('.mo')): t(open(PD+q+'.mo').read(), open(PD+q+'.want').read().rstrip('\n'), open(PD+q+'.in').read() if os.path.exists(PD+q+'.in') else '')
+# sources of loops are evaluated once; repeating lists
+t('n=0\nf(k)=\n global n\n n+=1\n "call {k}"\n [i<k: i*i]\n[x in f 3: x+1]\n[i,x in f 2: x+i]\n[c in "a"+"b": c]\ng()=\n "g"\n "xyz"\n[c in g(): c-\'x\']\nsum x in f 4: x\n[x in f 5,x>3: x]\n[x in [y in f 2: y+1]: x*2]\nsort x in f 3: -x\nfor x in f 2: x\nn\nmax(x in f 3: x)\nsum f 3\n', 'call 3\n1 2 5\ncall 2\n0 2\n97 98\ng\n0 1 2\ncall 4\n14\ncall 5\n4 9 16\ncall 2\n2 4\ncall 3\n4 1 0\ncall 2\n0\n1\n7\ncall 3\n4\ncall 3\n5')
+t('a=[1,2,3]*4\na\nb=[0]*5\nb\nc=["x"]*3\nc\nd=[1.5]*9\nsum d\n[7]*0\nlen([1]*0)\ne=[256]*100000\nsum e\ng=[1,2,3]*100001\nsum g,g[-1],g[299999]\nh=u8[3]\nh[0]=5\nk=h*70000\nsum k,len k\n', '1 2 3 1 2 3 1 2 3 1 2 3\n0 0 0 0 0\nx x x\n13.5\n\n0\n25600000\n600006 3 3\n350000 210000')
 CFG = {'native': {}, 'small': dict(small=True), 'sse2': dict(cpu='x86-64'), 'stress': dict(stress=True), 'avx2': dict(cpu='x86-64-v3')}
 def job(j):
     (src, want, inp, args), sel = j; res = {}; d = tempfile.mkdtemp()

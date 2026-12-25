@@ -106,21 +106,10 @@ at(j,k)=
  for i,x in j.o: if x==k: return j.a[i]
  jnil
 jout=""
-jesc(s)=
- global jout
- jout+="\""
- a=0
- for i,c in s:
-  if c<32 or c=='"' or c=='\\':
-   jout+=s[a:i]
-   a=i+1
-   jout+=c=='"'?"\\\"":c=='\\'?"\\\\":c=='\n'?"\\n":c=='\t'?"\\t":c=='\r'?"\\r":c==8?"\\b":c==12?"\\f":"\\u{c:04x}"
- jout+=s[a:]
- jout+="\""
 jdump(j)=
  global jout
  k=j.k
- if k==5: jesc j.s
+ if k==5: jout+="{j.s:q}"
  elif k==3: jout+=str j.i
  elif k==4:
   s=str j.f
@@ -130,10 +119,8 @@ jdump(j)=
  else:
   jout+=k==6?"[":"{{"
   for i,x in j.a:
-   if i: jout+=","
-   if k==7:
-    jesc j.o[i]
-    jout+=":"
+   if k==7: jout+=i?",{j.o[i]:q}:":"{j.o[i]:q}:"
+   elif i: jout+=","
    jdump x
   jout+=k==6?"]":"}}"
 J_str(j)=

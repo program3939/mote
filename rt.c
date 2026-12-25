@@ -151,6 +151,7 @@ NI u64 rt_keep(u64 s) { u8 *p = SP(s); u64 n = SN(s); if (!n || !inT((u64)p) && 
 NI u64 rt_win(u64 s) { u64 n = SN(s), q = hp; hp += n; memcpy((u8 *)q, SP(s), n); return MK(q, n); }                        /* out of the input window */
 INL u64 rt_own(u64 s) { return INWIN(SP(s)) ? rt_win(s) : s; }
 INL u64 rt_kin(u32 o, u64 s) { return __builtin_expect((u64)o << 3 < rt_rm, 0) ? rt_keep(s) : rt_own(s); }
+const u64 rt_fr = NUR / 4;                                              /* a function opens a region of its own when the surrounding one is at least this large */
 NI void rt_enter(Reg *s) { *s = (Reg){rt_rm, rt_pin1, pinacc, rsb, rthr, plb, rsn}; rt_rm = hp; if (!rdepth++) rt_r0 = hp; rt_pin1 = pinacc = ~0ULL; rsb = rsn; plb = pln; rthr = NUR; }
 NI void rt_leave(Reg *s) { u64 o = s->rm, p = rt_pin1 < pinacc ? rt_pin1 : pinacc; u64 lim = NUR > 1 && rthr > NUR ? rt_rm - o + 2 * (hp - rt_rm) : 0;      /* what a collection in here found alive need not be examined again right away by the enclosing region */
   rt_rm = o; rthr = s->thr > lim ? s->thr : lim; plb = s->plb; rdepth--; if (!o) { rt_r0 = rt_pin1 = pinacc = ~0ULL; rsn = rsb = pln = plb = 0; return; }
@@ -223,12 +224,22 @@ void rt_remove(u32 h, i64 i, u64 es) { L *l = LH(h); u8 *p = A(l->d) + i * es; l
 /* ---- strings */
 HOT u64 newstr(u64 n) { u64 p = hp; hp += n; if (__builtin_expect(n >= 8 << 20, 0)) huge(p, n); return p; }        /* strings are packed, objects align themselves */
 HOT void align(void) { hp = (hp + 7) & ~7ULL; }                                                                 
+/* text as a JSON string: quotes, backslashes and control characters escaped */
+void rt_quote(u64 s) { const u8 *p = SP(s), *e = p + SN(s); rt_char('"'); for (;;) { const u8 *q = p;
+#ifdef SIMD64
+  typedef _Bool b16 __attribute__((ext_vector_type(16)));
+  for (; q < e; q += 16) { v16 x = *(const v16 *)q; b16 b = __builtin_convertvector((x < 32) | (x == '"') | (x == 92), b16); u16 m; __builtin_memcpy(&m, &b, 2); if (m) { q += __builtin_ctz(m); break; } }
+#else
+  while (q < e && *q >= 32 && *q != '"' && *q != 92) q++;
+#endif
+  if (q > e) q = e; if (q > p) rt_puts(MK(p, q - p)); if (q == e) break; u8 c = *q; const char *t = "\bb\tt\nn\ff\rr\"\"\\\\"; rt_char(92); for (; *t && *t != c; t += 2); if (*t) rt_char(t[1]); else { rt_puts(MK("u00", 3)); rt_char("0123456789abcdef"[c >> 4]); rt_char("0123456789abcdef"[c & 15]); } p = q + 1; } rt_char('"'); }
 u64 rt_cat(u64 a, u64 b) { u64 n = SN(a), m = SN(b); if (!n) return b; if (!m) return a; if ((n + m) >> 29) rt_trap(3); u64 e = (u64)SP(a) + n;
   if (e == hp && e > TB && (u64)SP(a) >= rt_rm) { newstr(m); copy((u8 *)e, SP(b), m); return MK(SP(a), n + m); }
   u64 p = newstr(n + m); copy((u8 *)p, SP(a), n); copy((u8 *)p + n, SP(b), m); return MK(p, n + m); }
 /* s += t: reserve space so that repeated appends are linear */
 u64 rt_app(u64 a, u64 b) { u64 n = SN(a), m = SN(b); if (!m) return a; if ((n + m) >> 29) rt_trap(3); u64 e = (u64)SP(a) + n;
-  for (int i = 0; i < 4; i++) if (ap[i].end == e && n) { if (e + m <= ap[i].lim) { copy((u8 *)e, SP(b), m); ap[i].end = e + m; return MK(SP(a), n + m); } if (ap[i].lim == hp && (u64)SP(a) >= rt_rm) { hp = ap[i].lim = e + 2 * m + n / 2;      /* never across the start of a region */
+  static u32 al; if (LIKELY(ap[al].end == e && n && e + m <= ap[al].lim)) { copy((u8 *)e, SP(b), m); ap[al].end = e + m; return MK(SP(a), n + m); }        /* same string as last time */
+  for (int i = 0; i < 4; i++) if (ap[i].end == e && n) { al = i; if (e + m <= ap[i].lim) { copy((u8 *)e, SP(b), m); ap[i].end = e + m; return MK(SP(a), n + m); } if (ap[i].lim == hp && (u64)SP(a) >= rt_rm) { hp = ap[i].lim = e + 2 * m + n / 2;      /* never across the start of a region */
       copy((u8 *)e, SP(b), m); ap[i].end = e + m; return MK(SP(a), n + m); } }
   u64 c = (n + m) * 2 < 32 ? 32 : (n + m) * 2, p = newstr(c); if (rt_rm) pl[pln++] = (Own){TB >> 3, ~0u};      /* a reset must forget the reserve */
   copy((u8 *)p, SP(a), n); copy((u8 *)p + n, SP(b), m); ap[apn & 3].end = p + n + m; ap[apn++ & 3].lim = p + c; return MK(p, n + m); }

@@ -464,10 +464,16 @@ class Gen:
     def open(s, h, now=False):
         """The outermost loop of ordinary code gets its region at once.  Everywhere else the region is opened only after an iteration
         really allocated something: loops that rarely allocate cost one comparison, and the first iteration's garbage falls to the enclosing region"""
-        lazy = not now and (bool(s.regs) or s.i.hot); m = s.slot('[7 x i64]'); mk = s.slot('i64'); s.gl_rt('rt_rm'); op = h0 = None
+        if now: return s.openfunction(h)
+        lazy = bool(s.regs) or s.i.hot; m = s.slot('[7 x i64]'); mk = s.slot('i64'); s.gl_rt('rt_rm'); op = h0 = None
         if lazy: s.gl_rt('hp'); op, h0 = s.slot('i1'), s.slot('i64'); s.e(f'store i1 false, ptr {op}'); s.e(f'store i64 0, ptr {mk}'); s.e(f'store i64 {s.op("load i64, ptr @hp")}, ptr {h0}')
         r = (m, mk, h[1], op, h0); s.regs.append(r); h[2] = r
         if not lazy: s.doenter(r)
+    def openfunction(s, h):
+        """region of a whole function call: only once the surrounding region holds a fair amount of memory, so that small functions stay cheap"""
+        m = s.slot('[7 x i64]'); mk = s.slot('i64'); op = s.slot('i1'); s.gl_rt('rt_rm'); s.gl_rt('hp'); s.gl_rt('rt_fr'); s.e(f'store i1 false, ptr {op}'); s.e(f'store i64 0, ptr {mk}')
+        r = (m, mk, h[1], op, None); s.regs.append(r); h[2] = r; A, B = s.lab(), s.lab(); u = s.op(f'sub i64 {s.op("load i64, ptr @hp")}, {s.op("load i64, ptr @rt_rm")}')
+        s.br(s.op(f'icmp uge i64 {u}, {s.op("load i64, ptr @rt_fr")}'), A, B); s.lbl(A); s.doenter(r); s.jmp(B); s.lbl(B)
     def around(s, r): return [q for q in s.regs[:s.regs.index(r)] if q[3]] if r in s.regs else []
     def doenter(s, r):
         """variables that outlive an enclosing region which is not open yet are pinned against this one"""
@@ -687,8 +693,10 @@ class Gen:
         else: raise Err(f'line {x.ln}: {k}')
     def finish(s, ret):
         """end of a function region: drop its garbage, keep the result"""
-        if ret is None: s.reset(s.freg); s.leave(s.freg, False); return None
-        p = s.slot(s.lt(ret.t)); s.e(f'store {s.lt(ret.t)} {ret.r}, ptr {p}'); A, B = s.lab(), s.lab(); s.e(f'br i1 {s.call("i1", "rt_big")}, label %{A}, label %{B}, !prof !{s.unlikely()}'); s.lbl(A); s.e(f'store {s.lt(ret.t)} {s.collect(None, ret)}, ptr {p}'); s.jmp(B); s.lbl(B); s.leave(s.freg, False); return s.op(f'load {s.lt(ret.t)}, ptr {p}')
+        O, X = s.lab(), s.lab(); op = s.freg[3]
+        if ret is None:
+            s.br(s.op(f'load i1, ptr {op}'), O, X); s.lbl(O); A, B = s.lab(), s.lab(); s.e(f'br i1 {s.call("i1", "rt_iter")}, label %{A}, label %{B}, !prof !{s.unlikely()}'); s.lbl(A); s.collect(None); s.jmp(B); s.lbl(B); s.leave(s.freg, False); s.jmp(X); s.lbl(X); return None
+        p = s.slot(s.lt(ret.t)); s.e(f'store {s.lt(ret.t)} {ret.r}, ptr {p}'); s.br(s.op(f'load i1, ptr {op}'), O, X); s.lbl(O); A, B = s.lab(), s.lab(); s.e(f'br i1 {s.call("i1", "rt_big")}, label %{A}, label %{B}, !prof !{s.unlikely()}'); s.lbl(A); s.e(f'store {s.lt(ret.t)} {s.collect(None, ret)}, ptr {p}'); s.jmp(B); s.lbl(B); s.leave(s.freg, False); s.jmp(X); s.lbl(X); return s.op(f'load {s.lt(ret.t)}, ptr {p}')
     def nest(s, gs, cur=None, limit=32):
         """all index tuples of a loop nest with constant bounds, or None if there are too many or they are unknown"""
         if not gs: return [dict(cur or {})]
@@ -982,6 +990,9 @@ class Gen:
         flush()
     def fmt(s, v, spec):
         c = F(v.t) if v.t else None
+        if spec == 'q':
+            if v.k == 'S': return s.call('void', 'rt_quote', f'i64 {v.r}')
+            spec = ''
         if spec:
             base = 10; left = spec[0] == '<'; right = spec[0] == '>'; spec = spec.lstrip('<>^'); fill = 32
             if spec[-1:] in ('x', 'X', 'b', 'd', 'e'): base = {'x': 16, 'X': 17, 'b': 2, 'd': 10, 'e': 10}[spec[-1]]; spec = spec[:-1]
@@ -1274,6 +1285,11 @@ class Gen:
         elif k == 'prod': z = fl(1) if isf else '1'
         elif bt.k == 'S': z = '0'
         else: z = ('0xFFF0000000000000' if mm == 'max' else '0x7FF0000000000000') if isf else str(-(1 << 63) if mm == 'max' else (1 << 63)-1)
+        small = 16 if bt.b <= 8 else 32 if bt.b <= 16 else 0       # running minimum or maximum of narrow values: narrow registers, more of them at once
+        if k in ('min', 'max') and bt.k == 'i' and small and not s.o.small:
+            T = f'i{small}'; z = '-1' if k == 'max' else str((1 << small-1)-1); p = s.slot(T); s.e(f'store {T} {z}, ptr {p}')
+            def f(nx): v = s.op(f'trunc i64 {s.i64(s.bodyx(b))} to {T}'); s.e(f'store {T} {s.call(T, f"llvm.s{k}.{T}", f"{T} {s.op(f"load {T}, ptr {p}")}", f"{T} {v}")}, ptr {p}')
+            s.gens(gs, f, b, r); s.leave(r); s.insum = si; v = s.op(f'load {T}, ptr {p}'); s.guard(s.op(f'icmp ne {T} {v}, {z}'), e, 4); return s.val(s.op(f'sext {T} {v} to i64'), t)
         s.e(f'store {T} {z}, ptr {p}'); has = s.slot('i1') if arg or bt.k == 'S' and k in ('min', 'max') else None
         if has: s.e(f'store i1 false, ptr {has}')
         if arg: g = next(x for x in gs if x.k != 'if'); gv = g.a[0] if g.k == 'rng' else g.a[0][0]; gc = s.vcell(gv); bp = s.slot(s.lt(gc)); s.e(f'store {s.lt(gc)} {s.zero(gc)}, ptr {bp}')
@@ -1326,7 +1342,12 @@ class Gen:
         if len(gs) == 1 and (g.k == 'rng' and g.a[3] is None or g.k == 'each' and s.ty(g.a[1]).k in ('L', 'S') and not (g.a[1].k == 'var' and not s.isvar(s.i, g.a[1].a[0]))):      # length known in advance
             if g.k == 'rng': L = s.i64(s.ex(g.a[1])); H = s.bound(g.a[2], g.a[4]); n = s.call('i64', 'llvm.smax.i64', f'i64 {s.op(f"sub i64 {H}, {L}")}', 'i64 0')
             elif s.isdir(g.a[1]): dz = s.dir[s.vkey(s.i, g.a[1].a[0])][0]; n = str(dz[0]*(dz+(1,))[1])
-            else: v = s.ex(g.a[1]); n = s.hlen(v.r) if v.k == 'h' else s.op(f'lshr i64 {v.r}, 35')
+            else:
+                v = s.ex(g.a[1])
+                if g.a[1].k != 'var':                             # evaluated once: the loop runs over the value just computed
+                    t0 = s.ty(g.a[1]); x0 = N('var', f'src.{id(e)}', ln=g.ln); s.i.vars[x0.a[0]] = t0; s.i.ty[id(x0)] = t0; s.bind[x0.a[0]] = v; gs = [N('each', g.a[0], x0, ln=g.ln)]; s.keepalive = getattr(s, 'keepalive', []); s.keepalive.append(gs)
+                    if v.k == 'h' and s.stable(t0): s.viewof[v.r] = s.look(v.r, t0)
+                n = s.hlen(v.r) if v.k == 'h' else s.op(f'lshr i64 {v.r}, 35')
             h = s.call('i32', 'rt_list', f'i64 {n}', f'i64 {z}'); ix = []; s.bindrec(e, h)
             if not e.rec and s.kernel(e, h): return V('h', h, t)
             if g.k == 'each':                                     # index comes from a counter

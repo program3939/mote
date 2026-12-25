@@ -36,7 +36,7 @@ def build(src, out, cpu='native', triple=None, small=False, irout=None, path='.'
     if irout: open(irout, 'w').write(ir)
     with tempfile.TemporaryDirectory() as d:
         open(d+'/p.ll', 'w').write(ir); lvl = '-Oz' if small else '-O3'; base = [CC]+o.cflags+['-flto', '-ffreestanding', '-fno-builtin', '-nostdlib', '-fno-asynchronous-unwind-tables', '-fno-stack-protector', '-fno-strict-aliasing', '-w']
-        c = base+[lvl, '-static', '-fuse-ld=lld', '-Wl,--omagic,--build-id=none,-z,nognustack,--gc-sections,--strip-all', '-Wl,--defsym=H=0', f'-Wl,--lto-O{2 if small else 3}']
+        c = base+[lvl, '-static', '-fuse-ld=lld', '-Wl,--omagic,--build-id=none,-z,nognustack,--gc-sections,--strip-all', '-Wl,--defsym=H=0', f'-Wl,--lto-O{2 if small else 3}', '-mllvm', '-slp-max-reg-size=128', '-Wl,-mllvm,-slp-max-reg-size=128']+([] if small else ['-Wl,-mllvm,-align-loops=32'])           # straight-line code is best packed in pairs, loops keep the full width
         if asm: subprocess.run([CC]+o.cflags+[lvl, '-w', '-S', d+'/p.ll', '-o', asm])
         r = subprocess.run(c+[d+'/p.ll', runtime(base, (['-DHEAP'] if g.heap else [])+(['-DWINDOW'] if g.window else [])+(['-DWORDS'] if g.onlywords else [])+(['-DBLOCK'] if any(f in g.decl for f in ('rt_nextint', 'rt_ints')) and not any(f in g.decl for f in ('rt_token', 'rt_tokens', 'rt_line', 'rt_input')) else [])+(['-DNUR=1ULL'] if stress else [])+(['-DSMALL'] if small else []), small), '-o', d+'/x'], capture_output=True, text=True)
         if r.returncode: raise Err('backend:\n'+r.stderr[:3000])
@@ -48,7 +48,7 @@ def runtime(base, defs, small):
     import hashlib
     src = open(HERE+'/rt.c', 'rb').read(); c = base+defs+['-Oz' if small else '-Os']; f = os.path.join(tempfile.gettempdir(), 'mote-rt-'+hashlib.sha1(src+repr(c).encode()).hexdigest()[:20]+'.o')
     if not os.path.exists(f):
-        t = f'{f}.{os.getpid()}'; r = subprocess.run(c+['-c', HERE+'/rt.c', '-o', t], capture_output=True, text=True)
+        import threading; t = f'{f}.{os.getpid()}.{threading.get_ident()}'; r = subprocess.run(c+['-c', HERE+'/rt.c', '-o', t], capture_output=True, text=True)
         if r.returncode: raise Err('runtime:\n'+r.stderr[:3000])
         os.replace(t, f)
     return f

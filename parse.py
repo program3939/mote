@@ -388,7 +388,7 @@ class Parser:
                     elif ch == '?' and d == 0: q += 1
                     elif ch == ':' and d == 0:
                         if q: q -= 1; continue
-                        if re.fullmatch(r'0?\d*(\.\d+)?[xXbde<>]?|[<>^]\d+', x[k+1:]): x, spec = x[:k], x[k+1:]; break
+                        if re.fullmatch(r'0?\d*(\.\d+)?[xXbde<>]?|[<>^]\d+|q', x[k+1:]): x, spec = x[:k], x[k+1:]; break
                 p = Parser.__new__(Parser); p.__dict__ = dict(s.__dict__); p.t = [(a, b, ln, e) for a, b, _, e in lex(x)]; p.p = 0; e = p.expr()
                 if p.pk()[0] != 'NL': raise Err(f'line {ln}: bad expression in string: {x}')
                 if buf: parts.append(unesc(buf)); buf = ''
