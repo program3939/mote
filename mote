@@ -32,7 +32,7 @@ def compile_ir(src, o, path='.'):
     if flatten(inf): inf = Infer(main, p, True).run()
     return Gen(inf, o)
 def build(src, out, cpu='native', triple=None, small=False, irout=None, path='.', asm=None, stress=False):
-    o = target(cpu, triple); o.small, o.check = small, False; g = compile_ir(src, o, path); ir = g.run()
+    import copy; o = copy.copy(target(cpu, triple)); o.small, o.check = small, False; g = compile_ir(src, o, path); ir = g.run()
     if irout: open(irout, 'w').write(ir)
     with tempfile.TemporaryDirectory() as d:
         open(d+'/p.ll', 'w').write(ir); lvl = '-Oz' if small else '-O3'; base = [CC]+o.cflags+['-flto', '-ffreestanding', '-fno-builtin', '-nostdlib', '-fno-asynchronous-unwind-tables', '-fno-stack-protector', '-fno-strict-aliasing', '-w']

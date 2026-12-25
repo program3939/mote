@@ -442,6 +442,14 @@ NI static void del_g(u32 h, u64 k, int kind, u64 es) { del_(h, k, kind, es); }
 INL void rt_mdel(u32 h, u64 k, i64 kind, i64 es) { if (kind == 0 && es == 2) del_i(h, k); else if (kind == 1 && es == 4) del_s(h, k); else del_g(h, k, kind, es); }
 /* iteration: first occupied slot at or after i, or -1 */
 i64 rt_mnext(u32 h, i64 i, i64 kind, i64 es) { M *m = MH(h); if (!m->d) return -1; for (; i <= m->mask; i++) if (!isz(SLOT(m, i), kind)) return i; return i == (i64)m->mask + 1 && m->n & Z0 ? i : -1; }
+/* occupied slots of the next 64, as bits, and where to continue; no bits: finished.  Loops then follow the bits, so that a gap costs no branch */
+typedef struct { u64 bits, next; } Occ;
+HOT Occ occ(const M *m, u64 b, int kind, u64 es) { if (!m->d) return (Occ){0, b}; u64 n = (u64)m->mask + 1; while (b <= n) { u64 r = 0, k = n - b < 64 ? n - b : 64; const u64 *e = SLOT(m, b);
+    if (kind == 0 && es == 2 && k >= 4) for (u64 g = 0; g < k; g += 4, e += 8) { u32 q = geq(e, 0, 2); q = (q | q >> 1) & 0x33; r |= (u64)(~(q | q >> 2) & 15) << g; } else for (u64 g = 0; g < k; g++, e += es) r |= (u64)!isz(e, kind) << g;
+    if (n - b < 64 && m->n & Z0) r |= 1ULL << (n - b); b += 64; if (r) return (Occ){r, b}; } return (Occ){0, b}; }
+NI static Occ occ_i(u32 h, u64 b) { return occ(MH(h), b, 0, 2); }
+NI static Occ occ_g(u32 h, u64 b, int kind, u64 es) { return occ(MH(h), b, kind, es); }
+INL Occ rt_mocc(u32 h, i64 b, i64 kind, i64 es) { return kind == 0 && es == 2 ? occ_i(h, b) : occ_g(h, b, kind, es); }
 void rt_mclear(u32 h) { M *m = MH(h); m->n = 0; if (m->d) memset(A(m->d), 0, ((u64)m->mask + 2) * m->z); }
 u32 rt_mcopy(u32 h, i64 es) { M *m = MH(h); u32 g = rt_map(); M *q = MH(g); *q = *m; if (m->d) { u64 b = ((u64)m->mask + 2) * es * 8, p = (talloc(b + 56) + 63) & ~63ULL; memcpy((u8 *)p, A(m->d), b); q->d = p >> 3; } return g; }
 

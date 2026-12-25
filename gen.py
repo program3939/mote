@@ -825,7 +825,7 @@ class Gen:
             if lim:                                               # ended before its real end: the next index is the invalid one
                 i = s.op(f'load i64, ptr {p}'); end = s.op(f'icmp sge i64 {i}, {H}')
                 for (m, c), ln, e in lim: s.guard(s.op(f'or i1 {end}, {s.op(f"icmp slt i64 {s.op(f"add i64 {s.op(f"mul i64 {i}, {m}") if m > 1 else i}, {c}")}, {ln}")}'), e, 0)
-        else: s.each(g, step, put, inner, md if not any(q.k != 'if' for q in rest) else '', region if first else None)
+        else: lb, s.loopbody = s.loopbody, [rest, bnode]; s.each(g, step, put, inner, md if not any(q.k != 'if' for q in rest) else '', region if first else None); s.loopbody = lb
         s.bind = {k: v for k, v in sb.items() if k not in asg}; s.safe = sf
     def each(s, g, step, put, inner, md, region):
         ns, x = g.a; c = s.ty(x)
@@ -852,12 +852,16 @@ class Gen:
                 put(ns[-1], V('i', s.op(f'zext i8 {s.op(f"load i8, ptr {s.op(f"getelementptr i8, ptr {d}, i64 {i}")}{s.tag("chr")}")} to i64'), C('i', 8))); inner(nx)
             return s.forrange('0', n, '1', step(f), md)
         if c.k == 'M':
-            p = s.slot('i64'); s.e(f'store i64 0, ptr {p}'); H, B, NX, E = s.lab(), s.lab(), s.lab(), s.lab(); s.jmp(H); s.lbl(H); i, q = s.mapslot(v.r, c, s.op(f'load i64, ptr {p}')); s.br(s.op(f'icmp sge i64 {i}, 0'), B, E); s.lbl(B)
+            bits = not s.o.small and not s.remaps(s.i, [q for q in s.loopbody], c)
+            if bits: H, NX, E, i, q = s.mapbits(v.r, c)
+            else: p = s.slot('i64'); s.e(f'store i64 0, ptr {p}'); H, B, NX, E = s.lab(), s.lab(), s.lab(), s.lab(); s.jmp(H); s.lbl(H); i, q = s.mapslot(v.r, c, s.op(f'load i64, ptr {p}')); s.br(s.op(f'icmp sge i64 {i}, 0'), B, E); s.lbl(B)
             def f(_, nx):
                 put(ns[0], s.loadv(q, c.a[0], s.koff(c.a[0])) if F(c.a[0]).k != 'f' else V('f', s.op(f'load double, ptr {q}'), c.a[0]))
                 if len(ns) == 2: put(ns[1], s.loadv(q, c.a[1], s.kwords(c.a[0])))
                 inner(nx)
-            step(f)(None, NX); s.jmp(NX); s.lbl(NX); s.e(f'store i64 {s.op(f"add i64 {i}, 1")}, ptr {p}'); s.jmp(H); s.lbl(E); return
+            step(f)(None, NX); s.jmp(NX); s.lbl(NX)
+            if not bits: s.e(f'store i64 {s.op(f"add i64 {i}, 1")}, ptr {p}')
+            s.jmp(H); s.lbl(E); return
         ec = F(c.a[0]); des = ec.k == 'T' and len(ns) > 1 and len(ec.a) == len(ns)
         def elem(i):
             q = s.loadp(s.at(s.hdr(v.r, 0), i, ec), ec)
@@ -872,8 +876,30 @@ class Gen:
     def mapslot(s, h, c, i):
         """(number, address) of the next used map slot from i on"""
         es = s.kwords(c.a[0])+s.words(c.a[1]); kc = F(c.a[0]); j = s.call('i64', 'rt_mnext', f'i32 {h}', f'i64 {i}', f'i64 {len(kc.a)+1 if kc.k == "T" else int(kc.k == "S")}', f'i64 {es}'); return j, s.op(f'getelementptr i64, ptr {s.addr(s.hdr(h, 0))}, i64 {s.op(f"mul i64 {j}, {es}")}')
+    def mapbits(s, h, c):
+        """loop over a map that its body does not change: follow the occupancy bits of 64 slots at a time"""
+        p, w = s.slot('i64'), s.slot('i64'); s.e(f'store i64 0, ptr {p}'); s.e(f'store i64 0, ptr {w}'); H, G, B, NX, E = (s.lab() for _ in range(5)); es = s.kwords(c.a[0])+s.words(c.a[1]); kc = F(c.a[0])
+        s.jmp(H); s.lbl(H); m = s.op(f'load i64, ptr {w}'); s.br(s.op(f'icmp ne i64 {m}, 0'), B, G); s.lbl(G)
+        r = s.call('{ i64, i64 }', 'rt_mocc', f'i32 {h}', f'i64 {s.op(f"load i64, ptr {p}")}', f'i64 {len(kc.a)+1 if kc.k == "T" else int(kc.k == "S")}', f'i64 {es}'); z = s.op(f'extractvalue {{ i64, i64 }} {r}, 0')
+        s.e(f'store i64 {z}, ptr {w}'); s.e(f'store i64 {s.op(f"extractvalue {{ i64, i64 }} {r}, 1")}, ptr {p}'); s.br(s.op(f'icmp ne i64 {z}, 0'), H, E); s.lbl(B)
+        i = s.op(f'add i64 {s.op(f"sub i64 {s.op(f"load i64, ptr {p}")}, 64")}, {s.call("i64", "llvm.cttz.i64", f"i64 {m}", "i1 true")}'); s.e(f'store i64 {s.op(f"and i64 {m}, {s.op(f"add i64 {m}, -1")}")}, ptr {w}')
+        return H, NX, E, i, s.op(f'getelementptr i64, ptr {s.addr(s.hdr(h, 0))}, i64 {s.op(f"mul i64 {i}, {es}")}')
+    def remaps(s, i, x, c, seen=None):
+        """may code x insert into or delete from a map of alias class c?"""
+        seen = set() if seen is None else seen; me = id(F(c)); is_ = lambda q: id(F(i.ty.get(id(q)))) == me or q.k == 'var' and any(id(F(v.vars[q.a[0]])) == me for v in (i, s.inf.main) if q.a[0] in v.vars)
+        for q in walk(x):
+            for t in (q.a[0] if q.k == 'set' else [q.a[0]] if q.k == 'aug' else [q.a[1][0]] if q.k == 'call' and id(q) not in i.calls and q.a[0] in ('push', 'insert', 'del', 'clear', 'resize', 'pop') else []):
+                for y in walk(t):
+                    if y.k == 'idx' and is_(y.a[0]) or y is t and is_(y): return True
+            if q.k == 'call' and id(q) in i.calls and id(i.calls[id(q)]) not in seen:
+                j = i.calls[id(q)]; seen.add(id(j))
+                if s.remaps(j, j.f['body'], c, seen): return True
+        return False
+    loopbody = ()
     def eachslot(s, h, c, f):
         """f(running number, slot address) for every map entry"""
+        if not s.o.small:
+            k = s.slot('i64'); s.e(f'store i64 0, ptr {k}'); H, NX, E, i, q = s.mapbits(h, c); n = s.op(f'load i64, ptr {k}'); f(n, q); s.jmp(NX); s.lbl(NX); s.e(f'store i64 {s.op(f"add i64 {n}, 1")}, ptr {k}'); s.jmp(H); s.lbl(E); return
         p, k = s.slot('i64'), s.slot('i64'); s.e(f'store i64 0, ptr {p}'); s.e(f'store i64 0, ptr {k}'); H, B, E = s.lab(), s.lab(), s.lab(); s.jmp(H); s.lbl(H); i, q = s.mapslot(h, c, s.op(f'load i64, ptr {p}')); s.br(s.op(f'icmp sge i64 {i}, 0'), B, E); s.lbl(B)
         n = s.op(f'load i64, ptr {k}'); f(n, q); s.e(f'store i64 {s.op(f"add i64 {i}, 1")}, ptr {p}'); s.e(f'store i64 {s.op(f"add i64 {n}, 1")}, ptr {k}'); s.jmp(H); s.lbl(E)
     def mlen(s, h): return s.op(f'zext i32 {s.op(f"and i32 {s.hdr(h, 1)}, 2147483647")} to i64')
