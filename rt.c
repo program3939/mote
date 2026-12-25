@@ -123,7 +123,7 @@ u64 rt_rm = 0, rt_r0 = ~0ULL, rt_pin1 = ~0ULL;                        /* current
 static u64 pinacc = ~0ULL, rthr = NUR, hw = TB, pp = PB; static u32 fl[40];
 typedef struct { u32 o, t; } Rem; static Rem *const rs = (Rem *)SB; static u64 rsn, rsb;                     /* recorded older containers and their type */
 typedef struct { u32 o, b; } Own; static Own *const pl = (Own *)(SB + (1ULL << 30)); static u64 pln, plb;     /* P buffers of containers that are young for some region */
-typedef struct { u64 rm, pin, acc, rsb, thr, plb; } Reg; static u32 rdepth;
+typedef struct { u64 rm, pin, acc, rsb, thr, plb, rs0; } Reg; static u32 rdepth;
 COLD static void heap(void) { sys(MMAP, TB - 65536, SE - TB + 65536, 3, 0x4032, -1, 0); }             /* readable margin in front: kernels load whole vectors around array ends */
 COLD static void huge(u64 p, u64 n) { u64 a = (p + 4095) & ~4095ULL; sys(MADVISE, a, (p + n - a) & ~4095ULL, 14, 0, 0, 0); }
 HOT u64 talloc(u64 n) { u64 p = (hp + 7) & ~7ULL; hp = p + ((n + 7) & ~7ULL); if (__builtin_expect(n >= 8 << 20, 0)) { if (hp > PB - 65536) rt_trap(3); huge(p, n); } return p; }
@@ -150,10 +150,10 @@ NI u64 rt_keep(u64 s) { u8 *p = SP(s); u64 n = SN(s); if (!n || !inT((u64)p) && 
 NI u64 rt_win(u64 s) { u64 n = SN(s), q = hp; hp += n; memcpy((u8 *)q, SP(s), n); return MK(q, n); }                        /* out of the input window */
 INL u64 rt_own(u64 s) { return INWIN(SP(s)) ? rt_win(s) : s; }
 INL u64 rt_kin(u32 o, u64 s) { return __builtin_expect((u64)o << 3 < rt_rm, 0) ? rt_keep(s) : rt_own(s); }
-NI void rt_enter(Reg *s) { *s = (Reg){rt_rm, rt_pin1, pinacc, rsb, rthr, plb}; rt_rm = hp; if (!rdepth++) rt_r0 = hp; rt_pin1 = pinacc = ~0ULL; rsb = rsn; plb = pln; rthr = NUR; }
+NI void rt_enter(Reg *s) { *s = (Reg){rt_rm, rt_pin1, pinacc, rsb, rthr, plb, rsn}; rt_rm = hp; if (!rdepth++) rt_r0 = hp; rt_pin1 = pinacc = ~0ULL; rsb = rsn; plb = pln; rthr = NUR; }
 NI void rt_leave(Reg *s) { u64 o = s->rm, p = rt_pin1 < pinacc ? rt_pin1 : pinacc; u64 lim = NUR > 1 && rthr > NUR ? rt_rm - o + 2 * (hp - rt_rm) : 0;      /* what a collection in here found alive need not be examined again right away by the enclosing region */
   rt_rm = o; rthr = s->thr > lim ? s->thr : lim; plb = s->plb; rdepth--; if (!o) { rt_r0 = rt_pin1 = pinacc = ~0ULL; rsn = rsb = pln = plb = 0; return; }
-  u64 j = s->rsb; for (u64 i = j; i < rsn; i++) if ((u64)rs[i].o << 3 < o) rs[j++] = rs[i]; rsn = j; rsb = s->rsb; pinacc = s->acc; if (p >= o) p = ~0ULL; rt_pin1 = p < s->pin ? p : s->pin; }
+  u64 j = s->rs0; for (u64 i = j; i < rsn; i++) if ((u64)rs[i].o << 3 < o) rs[j++] = rs[i]; rsn = j; rsb = s->rsb; pinacc = s->acc; if (p >= o) p = ~0ULL; rt_pin1 = p < s->pin ? p : s->pin; }
 static struct { u64 end, lim; } ap[4]; static u32 apn;                                                        /* strings being appended to: end of text, end of reserved space */
 NI static int iterslow(void) { if (rt_pin1 >= rt_rm && rsn == rsb) { u64 k = plb; for (u64 i = plb; i < pln; i++) { u32 *h = (u32 *)A(pl[i].o); if ((u64)pl[i].o << 3 < rt_rm) { if (~pl[i].b) pl[k++] = pl[i]; } else if (h[0] == pl[i].b) pfree((u64)h[0] << 3, (u64)h[2] * h[3]); } pln = plb = k; for (int i = 0; i < 4; i++) if (ap[i].lim > rt_rm) ap[i].end = 0;                                      /* reserves inside the region are gone, older ones stay */
   hiwater(); hp = rt_rm; return 0; } return hp - rt_rm > rthr; }

@@ -255,7 +255,7 @@ class Gen:
             vc = i.vars.get(p, c); s.names[p] = s.names.get(p, 0)+1
             ps.append(f'{s.lt(c)} %a{j}'); s.e(f'store {s.lt(vc)} {s.conv(s.val(f"%a{j}", c), vc)}, ptr {s.varp(p)}')
         s.freg = None
-        if not s.ismain and s.wantfreg(i): h = [None, None, None]; s.open(h); s.freg = h[2]
+        if not s.ismain and s.wantfreg(i): h = [None, None, None]; s.open(h, True); s.freg = h[2]
         s.block(body); ret = 'void' if s.ismain else s.lt(i.ret); ret = 'void' if F(i.ret).k in ('V', None) else ret
         if s.freg: s.finish(None)
         s.e('ret void' if ret == 'void' else f'ret {ret} {s.zero(i.ret)}')
@@ -414,9 +414,19 @@ class Gen:
     def enter(s, node, body):
         """region of a loop: opened by gens() once the first generator's operands are evaluated"""
         return [node, body, None] if s.wantregion(s.i, node) else None
-    def open(s, h):
-        m = s.slot('[6 x i64]'); mk = s.slot('i64'); s.gl_rt('rt_rm'); s.call('void', 'rt_enter', f'ptr {m}'); s.e(f'store i64 {s.op("load i64, ptr @rt_rm")}, ptr {mk}')
-        r = (m, mk, h[1]); s.regs.append(r); h[2] = r
+    def open(s, h, now=False):
+        """The outermost loop of ordinary code gets its region at once.  Everywhere else the region is opened only after an iteration
+        really allocated something: loops that rarely allocate cost one comparison, and the first iteration's garbage falls to the enclosing region"""
+        lazy = not now and (bool(s.regs) or s.i.hot); m = s.slot('[7 x i64]'); mk = s.slot('i64'); s.gl_rt('rt_rm'); op = h0 = None
+        if lazy: s.gl_rt('hp'); op, h0 = s.slot('i1'), s.slot('i64'); s.e(f'store i1 false, ptr {op}'); s.e(f'store i64 0, ptr {mk}'); s.e(f'store i64 {s.op("load i64, ptr @hp")}, ptr {h0}')
+        r = (m, mk, h[1], op, h0); s.regs.append(r); h[2] = r
+        if not lazy: s.doenter(r)
+    def around(s, r): return [q for q in s.regs[:s.regs.index(r)] if q[3]] if r in s.regs else []
+    def doenter(s, r):
+        """variables that outlive an enclosing region which is not open yet are pinned against this one"""
+        s.call('void', 'rt_enter', f'ptr {r[0]}'); rm = s.op('load i64, ptr @rt_rm'); s.e(f'store i64 {rm}, ptr {r[1]}')
+        if r[3]: s.e(f'store i1 true, ptr {r[3]}')
+        for q in s.around(r): s.e(f'store i64 {s.op(f"select i1 {s.op(f"load i1, ptr {q[3]}")}, i64 {s.op(f"load i64, ptr {q[1]}")}, i64 {rm}")}, ptr {q[1]}')
     def roots(s, body):
         """variables that may still refer to memory of the iteration"""
         r = sorted(n for n in s.assigned_in(body) if s.islocal(n) and not (n in s.inf.shared and '.' not in n) and s.hasref(s.vcell(n)) and not s.local_to(n, body)) if body is not None else []
@@ -442,11 +452,18 @@ class Gen:
     def leave(s, r, pop=True):
         if r is None: return
         if isinstance(r, list): r = r[2]
+        if r[3]: A, B = s.lab(), s.lab(); s.br(s.op(f'load i1, ptr {r[3]}'), A, B); s.lbl(A)
         s.call('void', 'rt_leave', f'ptr {r[0]}')
+        for q in s.around(r): s.e(f'store i64 {s.op(f"select i1 {s.op(f"load i1, ptr {q[3]}")}, i64 {s.op(f"load i64, ptr {q[1]}")}, i64 0")}, ptr {q[1]}')
+        if r[3]: s.jmp(B); s.lbl(B)
         if pop: s.regs.remove(r)
     def reset(s, r):
+        """end of an iteration"""
         if not r: return
-        A, B = s.lab(), s.lab(); s.e(f'br i1 {s.call("i1", "rt_iter")}, label %{A}, label %{B}, !prof !{s.unlikely()}'); s.lbl(A); s.collect((r[2] if isinstance(r, list) else r)[2]); s.jmp(B); s.lbl(B)
+        r = r[2] if isinstance(r, list) else r; A, B = s.lab(), s.lab()
+        if r[3]:
+            L, O, X = s.lab(), s.lab(), s.lab(); s.br(s.op(f'load i1, ptr {r[3]}'), X, L); s.lbl(L); s.e(f'br i1 {s.op(f"icmp eq i64 {s.op("load i64, ptr @hp")}, {s.op(f"load i64, ptr {r[4]}")}")}, label %{B}, label %{O}'); s.lbl(O); s.doenter(r); s.jmp(B); s.lbl(X)
+        s.e(f'br i1 {s.call("i1", "rt_iter")}, label %{A}, label %{B}, !prof !{s.unlikely()}'); s.lbl(A); s.collect(r[2]); s.jmp(B); s.lbl(B)
     def outlive(s, v, c, n):
         """value about to be stored in variable n: note when it comes from a region that n outlives"""
         c = F(c)
