@@ -272,7 +272,7 @@ class Infer:
         if l.k not in 'if' or r.k not in 'if': s.bad(e, f'operator {o} does not work on {show(l)} and {show(r)}')
         if o == '/': return FL()
         if 'f' in (l.k, r.k):
-            if o in ('&', '|', '^', '<<', '>>'): s.bad(e, f'operator {o} needs integers')
+            if o in ('&', '|', '^', '<<', '>>', '>>>'): s.bad(e, f'operator {o} needs integers')
             return FL()
         a, b = l.b, r.b; nat = a < 63 and b < 63
         if o == '+': return I(max(a, b)+1 if nat else 63)
@@ -282,6 +282,7 @@ class Infer:
         if o == '&': return I(min(a, b) if a < 63 or b < 63 else 63)
         if o in ('|', '^'): return I(max(a, b))
         if o == '>>': return I(a)
+        if o == '>>>': return I(max(1, min(a, 64)-e.a[2].a[0]) if e.k == 'bin' and e.a[2].k == 'num' and 0 < e.a[2].a[0] < 64 else 63)
         if o == '**': return I(63)
         if o == '<<': return I(a+e.a[2].a[0] if a < 63 and e.k == 'bin' and e.a[2].k == 'num' and a+e.a[2].a[0] <= 62 else 63)
         return I(63)

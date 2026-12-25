@@ -115,11 +115,13 @@ u64 rt_rm = 0, rt_r0 = ~0ULL, rt_pin1 = ~0ULL;                        /* current
 static u64 pinacc = ~0ULL, rthr = NUR, hw = TB, pp = PB; static u32 fl[40];
 typedef struct { u32 o, t; } Rem; static Rem *const rs = (Rem *)SB; static u64 rsn, rsb;                     /* recorded older containers and their type */
 typedef struct { u32 o, b; } Own; static Own *const pl = (Own *)(SB + (1ULL << 30)); static u64 pln, plb;     /* P buffers of containers that are young for some region */
-typedef struct { u64 rm, pin, acc, rsb, thr, plb; } Reg;
+typedef struct { u64 rm, pin, acc, rsb, thr, plb; } Reg; static u32 rdepth;
 COLD static void heap(void) { sys(MMAP, TB, SE - TB, 3, 0x4032, -1, 0); }
 COLD static void huge(u64 p, u64 n) { u64 a = (p + 4095) & ~4095ULL; sys(MADVISE, a, (p + n - a) & ~4095ULL, 14, 0, 0, 0); }
 HOT u64 talloc(u64 n) { u64 p = (hp + 7) & ~7ULL; hp = p + ((n + 7) & ~7ULL); if (__builtin_expect(n >= 8 << 20, 0)) { if (hp > PB - 65536) rt_trap(3); huge(p, n); } return p; }
 COLD void rt_hugeat(void *p, u64 n) { huge((u64)p, n); }
+/* work space of kernels, with room for vector overshoot */
+void *rt_alloc(i64 n) { return (void *)(talloc(n + 576) + 64); }
 u64 rt_new(u64 n) { return talloc(n); }
 HOT int cls(u64 n) { return n <= 16 ? 4 : 64 - __builtin_clzll(n - 1); }
 static u64 palloc(u64 n) { int c = cls(n); u32 h = fl[c]; if (h) { fl[c] = *(u32 *)A(h); return (u64)A(h); } u64 p = (pp + 7) & ~7ULL; pp = p + ((n + 7) & ~7ULL); if (n >= 8 << 20) huge(p, n); return p; }
@@ -135,8 +137,8 @@ NI u64 rt_keep(u64 s) { u8 *p = SP(s); u64 n = SN(s); if (!n || !inT((u64)p) && 
 NI u64 rt_win(u64 s) { u64 n = SN(s), q = hp; hp += n; memcpy((u8 *)q, SP(s), n); return MK(q, n); }                        /* out of the input window */
 INL u64 rt_own(u64 s) { return INWIN(SP(s)) ? rt_win(s) : s; }
 INL u64 rt_kin(u32 o, u64 s) { return __builtin_expect((u64)o << 3 < rt_rm, 0) ? rt_keep(s) : rt_own(s); }
-NI void rt_enter(Reg *s) { *s = (Reg){rt_rm, rt_pin1, pinacc, rsb, rthr, plb}; rt_rm = hp; if (rt_r0 == ~0ULL) rt_r0 = hp; rt_pin1 = pinacc = ~0ULL; rsb = rsn; plb = pln; rthr = NUR; }
-NI void rt_leave(Reg *s) { u64 o = s->rm, p = rt_pin1 < pinacc ? rt_pin1 : pinacc; rt_rm = o; rthr = s->thr; plb = s->plb; if (!o) { rt_r0 = rt_pin1 = pinacc = ~0ULL; rsn = rsb = pln = plb = 0; return; }
+NI void rt_enter(Reg *s) { *s = (Reg){rt_rm, rt_pin1, pinacc, rsb, rthr, plb}; rt_rm = hp; if (!rdepth++) rt_r0 = hp; rt_pin1 = pinacc = ~0ULL; rsb = rsn; plb = pln; rthr = NUR; }
+NI void rt_leave(Reg *s) { u64 o = s->rm, p = rt_pin1 < pinacc ? rt_pin1 : pinacc; rt_rm = o; rthr = s->thr; plb = s->plb; rdepth--; if (!o) { rt_r0 = rt_pin1 = pinacc = ~0ULL; rsn = rsb = pln = plb = 0; return; }
   u64 j = rsb; for (u64 i = rsb; i < rsn; i++) if ((u64)rs[i].o << 3 < o) rs[j++] = rs[i]; rsn = j; rsb = s->rsb; pinacc = s->acc; if (p >= o) p = ~0ULL; rt_pin1 = p < s->pin ? p : s->pin; }
 static struct { u64 end, lim; } ap[4]; static u32 apn;                                                        /* strings being appended to: end of text, end of reserved space */
 NI static int iterslow(void) { if (rt_pin1 >= rt_rm && rsn == rsb) { u64 k = plb; for (u64 i = plb; i < pln; i++) { u32 *h = (u32 *)A(pl[i].o); if ((u64)pl[i].o << 3 < rt_rm) { if (~pl[i].b) pl[k++] = pl[i]; } else if (h[0] == pl[i].b) pfree((u64)h[0] << 3, (u64)h[2] * h[3]); } pln = plb = k; for (int i = 0; i < 4; i++) ap[i].end = 0; hiwater(); hp = rt_rm; return 0; } return hp - rt_rm > rthr; }
@@ -164,7 +166,14 @@ NI void rt_cend(void) { u64 rn = rsn - rsb, hm = rn < 2 ? 1 : (2ULL << (64 - __b
   while (wn) { wn--; Rem r = wl[wn]; gobj(((u64)r.o << 3) + gdelta, r.t); }
   u64 k = plb; for (u64 i = plb; i < pln; i++) { u64 a = (u64)pl[i].o << 3; if (YOUNG(a)) { u64 j = (a - rt_rm) >> 3; if (gmark[j >> 6] >> (j & 63) & 1) { pl[k++] = (Own){*(u32 *)a, pl[i].b}; } else { u32 *h = (u32 *)a; if (h[0] == pl[i].b) pfree((u64)h[0] << 3, (u64)h[2] * h[3]); } } else pl[k++] = pl[i]; } pln = k;
   u64 n = gto - rt_rm; memmove((u8 *)rt_rm, (u8 *)rt_rm + gdelta, n); if (gto + gdelta > hw) hw = gto + gdelta; hp = gto; rthr = 3 * n + gscan + NUR; for (int i = 0; i < 4; i++) ap[i].end = 0;
-  if (rsn > rsb) { rt_rm = hp; if (rt_pin1 < pinacc) pinacc = rt_pin1; rt_pin1 = ~0ULL; rsb = rsn; plb = pln; } }
+  if (rsn > rsb) { rt_rm = hp; if (rt_pin1 < pinacc) pinacc = rt_pin1; rt_pin1 = ~0ULL; rsb = rsn; plb = pln; if (rdepth == 1) { rt_r0 = hp; rsn = rsb = 0; pln = plb = 0; } } }          /* survivors of the outermost region are permanent from now on */
+
+/* ---- 64 bytes at once: bit i set when byte i satisfies the test */
+#if defined(__SSE2__) || defined(__ARM_NEON)
+typedef u8 v64 __attribute__((vector_size(64), aligned(1))); typedef _Bool b64 __attribute__((ext_vector_type(64)));
+#define MASK64(test) ({ b64 b_ = __builtin_convertvector((test), b64); u64 m_; __builtin_memcpy(&m_, &b_, 8); m_; })
+#define SIMD64 1
+#endif
 
 /* ---- lists: header {data, len, cap, columns of a matrix or element size of a grown list}, data is a separate buffer */
 typedef struct { u32 d, n, c, m; } L;
@@ -286,10 +295,13 @@ typedef struct { u32 d, n, mask, z; } M;                             /* z: entry
 #define Z0 0x80000000u
 HOT u64 mix(u64 a, u64 b) { __uint128_t r = (__uint128_t)a * b; return (u64)r ^ (u64)(r >> 64); }
 HOT u64 ld(const u8 *p, u64 n) { if (n >= 8) return *(const u64 *)p; u64 v = 0; if (n >= 4) { u32 a = *(const u32 *)p, b = *(const u32 *)(p + n - 4); return (u64)a << 32 | b; } if (n) v = p[0] | (u64)p[n >> 1] << 8 | (u64)p[n - 1] << 16; return v; }
-HOT u64 hstr(u64 s) { const u8 *p = SP(s); u64 n = SN(s), h = n * 0x9E3779B97F4A7C15ULL; while (n > 16) { h = mix(h ^ *(const u64 *)p, 0xA0761D6478BD642FULL ^ *(const u64 *)(p + 8)); p += 16; n -= 16; } if (n > 8) return mix(h ^ *(const u64 *)p, 0xE7037ED1A0B428DBULL ^ *(const u64 *)(p + n - 8)); return mix(h ^ ld(p, n), 0xE7037ED1A0B428DBULL); }
+static const u64 low[17][2] = {{0,0},{0xff,0},{0xffff,0},{0xffffff,0},{0xffffffff,0},{0xffffffffff,0},{0xffffffffffff,0},{0xffffffffffffff,0},{~0ULL,0},{~0ULL,0xff},{~0ULL,0xffff},{~0ULL,0xffffff},{~0ULL,0xffffffff},{~0ULL,0xffffffffff},{~0ULL,0xffffffffffff},{~0ULL,0xffffffffffffff},{~0ULL,~0ULL}};
+/* strings of up to 16 bytes are read as two masked words; reading past their end stays inside mapped memory */
+HOT u64 hstr(u64 s) { if (LIKELY(SN(s) <= 16)) { const u64 *q = (const u64 *)SP(s), *l = low[SN(s)]; return mix((q[0] & l[0]) ^ 0xA0761D6478BD642FULL, (q[1] & l[1]) ^ 0xE7037ED1A0B428DBULL ^ SN(s)); }
+  const u8 *p = SP(s); u64 n = SN(s), h = n * 0x9E3779B97F4A7C15ULL; while (n > 16) { h = mix(h ^ *(const u64 *)p, 0xA0761D6478BD642FULL ^ *(const u64 *)(p + 8)); p += 16; n -= 16; } if (n > 8) return mix(h ^ *(const u64 *)p, 0xE7037ED1A0B428DBULL ^ *(const u64 *)(p + n - 8)); return mix(h ^ ld(p, n), 0xE7037ED1A0B428DBULL); }
 /* key kinds: 0 int, 1 string, k>=2: tuple of k-1 plain words behind a pointer */
 HOT u64 hkey(u64 k, int kind) { if (kind == 0) return k * 0x9E3779B97F4A7C15ULL; if (kind == 1) return hstr(k); u64 h = 0x9E3779B97F4A7C15ULL; const u64 *p = (const u64 *)k; for (int i = 0; i < kind - 1; i++) h = mix(h ^ p[i], 0xE7037ED1A0B428DBULL); return h; }
-HOT int same(const u64 *e, u64 k, int kind) { if (kind == 0) return *e == k; if (kind == 1) return rt_seq(*e, k); const u64 *p = (const u64 *)k; for (int i = 0; i < kind - 1; i++) if (e[i] != p[i]) return 0; return 1; }
+HOT int same(const u64 *e, u64 k, int kind) { if (kind == 0) return *e == k; if (kind == 1) { if (SN(*e) != SN(k)) return 0; if (LIKELY(SN(k) <= 16)) { const u64 *p = (const u64 *)SP(*e), *q = (const u64 *)SP(k), *l = low[SN(k)]; return !((p[0] ^ q[0]) & l[0] | (p[1] ^ q[1]) & l[1]); } return rt_seq(*e, k); } const u64 *p = (const u64 *)k; for (int i = 0; i < kind - 1; i++) if (e[i] != p[i]) return 0; return 1; }
 #define KW(kind) ((kind) < 2 ? 1 : (kind) - 1)
 HOT int isz(const u64 *k, int kind) { u64 x = 0; for (int i = 0; i < KW(kind); i++) x |= k[i]; return !x; }
 HOT u64 kfirst(u64 k, int kind) { return kind == 0 ? !k : kind == 1 ? !SN(k) : isz((const u64 *)k, kind); }
@@ -363,6 +375,7 @@ void rt_sortby(u64 ks, u32 perm, i64 n, i64 kind) { u32 *p = (u32 *)A(LH(perm)->
 #define RAD(T, NAME) static void NAME(T *a, T *b, i64 n, T flip) { T lo = ~(T)0, hi = 0; for (i64 i = 0; i < n; i++) { T k = a[i] ^ flip; lo = k < lo ? k : lo; hi = k > hi ? k : hi; } int bits = hi == lo ? 0 : 64 - __builtin_clzll((u64)(hi - lo)); T *o = a; \
   for (int s = 0; s < bits; s += 11) { memset(H, 0, sizeof H); for (i64 i = 0; i < n; i++) H[(T)((a[i] ^ flip) - lo) >> s & 2047]++; u32 c = 0; for (int i = 0; i < 2048; i++) { u32 x = H[i]; H[i] = c; c += x; } for (i64 i = 0; i < n; i++) { T k = a[i]; b[H[(T)((k ^ flip) - lo) >> s & 2047]++] = k; } T *t = a; a = b; b = t; } if (a != o) memcpy(o, a, n * sizeof(T)); }
 RAD(u64, rad64) RAD(u32, rad32)
+static int narrow64(i64 *v, i64 n) { i64 lo = v[0], hi = v[0]; for (i64 i = 0; i < n; i++) { lo = v[i] < lo ? v[i] : lo; hi = v[i] > hi ? v[i] : hi; } if ((u64)hi - lo >> 32) return 0; u32 *a = (u32 *)v; for (i64 i = 0; i < n; i++) a[i] = (u32)((u64)v[i] - lo); rad32(a, a + n, n, 0); for (i64 i = n; i--;) v[i] = (i64)((u64)a[i] + lo); return 1; }
 static void ins64(i64 *a, i64 n) { for (i64 i = 1; i < n; i++) { i64 k = a[i], j = i; while (j && a[j - 1] > k) a[j] = a[j - 1], j--; a[j] = k; } }
 /* in place sort of a plain list; kind 0 int, 2 float, 1 string */
 void rt_sort(u32 h, i64 kind, i64 es) { L *l = LH(h); i64 n = l->n; u8 *d = A(l->d); if (n < 2) return; u64 save = hp;
@@ -370,7 +383,7 @@ void rt_sort(u32 h, i64 kind, i64 es) { L *l = LH(h); i64 n = l->n; u8 *d = A(l-
   else if (es == 1) { u32 c[256]; memset(c, 0, sizeof c); for (i64 i = 0; i < n; i++) c[d[i]]++; for (int v = 0; v < 256; v++) while (c[v]--) *d++ = v; }
   else if (es == 2) { u16 *e = (u16 *)d; u32 *c = (u32 *)talloc(65536 * 4); memset(c, 0, 65536 * 4); for (i64 i = 0; i < n; i++) c[e[i]]++; for (int v = 0; v < 65536; v++) while (c[v]--) *e++ = v; }
   else if (es == 4) rad32((u32 *)d, (u32 *)talloc(n * 4), n, kind == 3 ? 1u << 31 : 0);
-  else { i64 *a = (i64 *)d; if (kind == 2) for (i64 i = 0; i < n; i++) a[i] ^= (i64)((u64)(a[i] >> 63) >> 1); if (n < 64) ins64(a, n); else rad64((u64 *)a, (u64 *)talloc(n * 8), n, 1ULL << 63); if (kind == 2) for (i64 i = 0; i < n; i++) a[i] ^= (i64)((u64)(a[i] >> 63) >> 1); }
+  else { i64 *a = (i64 *)d; if (kind == 2) for (i64 i = 0; i < n; i++) a[i] ^= (i64)((u64)(a[i] >> 63) >> 1); if (n < 64) ins64(a, n); else if (!narrow64(a, n)) rad64((u64 *)a, (u64 *)talloc(n * 8), n, 1ULL << 63); if (kind == 2) for (i64 i = 0; i < n; i++) a[i] ^= (i64)((u64)(a[i] >> 63) >> 1); }
   hiwater(); hp = save; }
 
 /* ---- input */
@@ -388,16 +401,40 @@ COLD static int more(void) { if (eof) return 0; if (!ip) ip = ie = IS; uz k = ie
   long r = sys(READ, 0, (long)ie, IB - k, 0, 0, 0); if (r <= 0) { eof = 1; return 0; } ie += r; return 1; }
 u64 rt_input(void) { if (!ip) return slurp(0); u64 p = hp, k = ie - ip; memcpy((u8 *)p, ip, k); hp += k; ip = ie; u64 r = slurp(0); return MK(p, k + SN(r)); }
 /* next line or word; *s receives the string */
-_Bool rt_token(int line, _Bool keep, u64 *s) { if (!ip) more();
+HOT _Bool token1(int line, _Bool keep, u64 *s) { if (!ip) more();
+#ifdef SIMD64
+  if (LIKELY(ie - ip >= 64)) { v64 x = *(const v64 *)ip; u64 m = line ? MASK64(x == 10) : MASK64(x <= 32); u32 a = line ? 0 : __builtin_ctzll(~m | 1ULL << 63); m >>= a;
+    if (LIKELY(m != 0)) { u32 k = __builtin_ctzll(m); u8 *p = ip + a; ip = p + k + line; if (LIKELY(k != 0)) { if (line && p[k - 1] == 13) k--; if (keep) { u64 q = newstr(k); copy((u8 *)q, p, k); p = (u8 *)q; } *s = MK(p, k); return 1; } if (line) { *s = 0; return 1; } } }
+#endif
   if (!line) for (;;) { while (ip < ie && ws(*ip)) ip++; if (ip < ie) break; if (!more()) return 0; }
   uz k = 0; for (;;) { u8 *p = ip; uz m = ie - ip; if (line) k += scan(p + k, m - k, 10); else while (k < m && !ws(p[k])) k++; if (k < m) break;
     if (!more()) { if (!k) return 0; if (k == IB) { align(); u64 q = hp; for (;;) { u8 *z = ip; uz a = 0, b = ie - ip; while (a < b && !(line ? z[a] == 10 : ws(z[a]))) a++; memcpy((u8 *)hp, z, a); hp += a; ip += a; if (a < b) break; if (!more()) break; } if (line && ip < ie) ip++; k = hp - q; align(); *s = MK(q, k); return 1; } break; } }
   u8 *p = ip; ip += k; if (line && ip < ie) ip++; if (line && k && p[k - 1] == 13) k--; if (keep) { u64 q = newstr(k); copy((u8 *)q, p, k); p = (u8 *)q; } *s = MK(p, k); return 1; }
+NI _Bool rt_word(_Bool keep, u64 *s) { return token1(0, keep, s); }
+NI _Bool rt_linetok(_Bool keep, u64 *s) { return token1(1, keep, s); }
+INL _Bool rt_token(int line, _Bool keep, u64 *s) { return line ? rt_linetok(keep, s) : rt_word(keep, s); }
 u64 rt_line(i64 line) { u64 s = 0; if (!rt_token(1, 1, &s)) { if (line) rt_trap(line << 4 | 6); return 0; } align(); return s; }
 u32 rt_tokens(int line) { u32 h = rt_list(0, 8); L *l = LH(h); u64 s; while (rt_token(line, 1, &s)) { align(); PUT(s) } return h; }
 /* next integer; anything that is neither digit nor separator is an error */
+#if defined(BLOCK) && defined(__SSE4_1__) && defined(SIMD64)
+#include <immintrin.h>
+static u64 em, carry, dash; static const u8 *bp = IS - 64, *be = IS; static i64 iline;
+COLD static int chunk(void) { memcpy(IS - 64, be - 64, 64); i64 n = 0; while (n < IB) { long r = sys(READ, 0, (long)(IS + n), IB - n, 0, 0, 0); if (r <= 0) break; n += r; } bp = IS - 64; be = IS + n; for (int i = 0; i < 64; i++) IS[n + i] = ' '; return n > 0; }
+/* find where numbers end in the next block; carry: the block before ended inside a number, dash: with a sign */
+static int block(void) { for (;;) { bp += 64; if (bp >= be) { if (!chunk()) { if (dash) rt_trap(iline << 4 | 1); if (!carry) return 0; carry = 0; em = 1; bp = IS; return 1; } bp += 64; }
+    v64 x = *(const v64 *)bp; u64 d = MASK64((v64)(x - '0') <= 9), g = MASK64((x == '-') | (x == '+')), s = MASK64((x <= 32) | (x == ',')), pd = d << 1 | carry;
+    if (__builtin_expect((~(d | g | s) | (g & pd) | (g & ~(d >> 1) & ~(1ULL << 63)) | (dash & ~d & 1)) != 0, 0)) rt_trap(iline << 4 | 1); em = ~d & pd; carry = d >> 63; dash = g >> 63; if (be - bp < 64) carry = 0; if (em) return 1; } }
+/* no branch depends on the number of digits: 16 digits are converted at once */
+INL _Bool rt_nextint(i64 *out, i64 line) { if (__builtin_expect(!em, 0)) { iline = line; if (!block()) return 0; } const u8 *p = bp + __builtin_ctzll(em); em &= em - 1;
+  static const u8 keep[32] = {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255};
+  __m128i x = _mm_sub_epi8(_mm_loadu_si128((const __m128i *)(p - 16)), _mm_set1_epi8('0')); u32 nd = 0xffff ^ _mm_movemask_epi8(_mm_cmpeq_epi8(_mm_min_epu8(x, _mm_set1_epi8(9)), x));
+  if (__builtin_expect(!nd, 0)) { u64 v = 0, m = 1; int k = 0; while (k < 19 && (u8)(p[-1 - k] - '0') <= 9) v += m * (p[-1 - k] - '0'), m *= 10, k++; if ((u8)(p[-1 - k] - '0') <= 9 || v >> 63) rt_trap(line << 4 | 1); *out = p[-1 - k] == '-' ? -v : v; return 1; }
+  u32 k = 32 - __builtin_clz(nd); i64 neg = -(i64)(p[(int)k - 17] == '-'); x = _mm_and_si128(x, _mm_loadu_si128((const __m128i *)(keep + 16 - k)));
+  x = _mm_maddubs_epi16(x, _mm_set1_epi16(0x010a)); x = _mm_madd_epi16(x, _mm_set1_epi32(0x00010064)); x = _mm_packus_epi32(x, x); x = _mm_madd_epi16(x, _mm_set1_epi32(0x00012710)); u64 w = _mm_cvtsi128_si64(x); i64 v = (i64)(u32)w * 100000000 + (i64)(w >> 32); *out = (v ^ neg) - neg; return 1; }
+#else
 _Bool rt_nextint(i64 *o, i64 line) { for (;;) { if (ie - ip < 24) { while (ie - ip < 24 && more()) {} } while (ip < ie && (ws(*ip) || *ip == ',')) ip++; if (ip < ie && ie - ip >= 24) break; if (ip >= ie) { if (!more()) return 0; continue; } if (eof) break; }
   int neg = *ip == '-'; if (neg || *ip == '+') ip++; u64 v = 0; u8 *q = ip; while (ip < ie && (u8)(*ip - '0') < 10) v = v * 10 + *ip++ - '0'; if (ip == q || ip - q > 18 || ip < ie && !ws(*ip) && *ip != ',') rt_trap(line << 4 | 1); *o = neg ? -v : v; return 1; }
+#endif
 u32 rt_ints(i64 line) { u32 h = rt_list(0, 8); L *l = LH(h); i64 v; while (rt_nextint(&v, line)) PUT(v) return h; }
 double rt_time(void) { i64 t[2]; sys(CLOCK, 1, (long)t, 0, 0, 0, 0); return t[0] + t[1] * 1e-9; }
 

@@ -30,19 +30,26 @@ def compile_ir(src, o, path='.'):
     if flatten(inf): inf = Infer(main, p, True).run()
     return Gen(inf, o)
 def build(src, out, cpu='native', triple=None, small=False, irout=None, path='.', asm=None, stress=False):
-    o = target(cpu, triple); o.small = small; g = compile_ir(src, o, path); ir = g.run()
+    o = target(cpu, triple); o.small, o.check = small, False; g = compile_ir(src, o, path); ir = g.run()
     if irout: open(irout, 'w').write(ir)
     with tempfile.TemporaryDirectory() as d:
-        open(d+'/p.ll', 'w').write(ir); lvl = '-Oz' if small else '-O3'
-        c = ['clang']+o.cflags+[lvl, '-flto', '-ffreestanding', '-fno-builtin', '-nostdlib', '-static', '-fuse-ld=lld', '-fno-asynchronous-unwind-tables', '-fno-stack-protector', '-fno-strict-aliasing', '-mno-red-zone' if False else '-w',
-             '-Wl,--omagic,--build-id=none,-z,nognustack,--gc-sections,--strip-all', '-Wl,--defsym=H=0']+(['-DHEAP'] if g.heap else [])+(['-DWINDOW'] if g.window else [])+(['-DNUR=1ULL'] if stress else [])+([f'-Wl,--lto-O{2 if small else 3}'])
-        if o.vb == 64 and not small: c += ['-mprefer-vector-width=512']
+        open(d+'/p.ll', 'w').write(ir); lvl = '-Oz' if small else '-O3'; base = ['clang']+o.cflags+['-flto', '-ffreestanding', '-fno-builtin', '-nostdlib', '-fno-asynchronous-unwind-tables', '-fno-stack-protector', '-fno-strict-aliasing', '-w']
+        c = base+[lvl, '-static', '-fuse-ld=lld', '-Wl,--omagic,--build-id=none,-z,nognustack,--gc-sections,--strip-all', '-Wl,--defsym=H=0', f'-Wl,--lto-O{2 if small else 3}']
         if asm: subprocess.run(['clang']+o.cflags+[lvl, '-w', '-S', d+'/p.ll', '-o', asm])
-        r = subprocess.run(c+[d+'/p.ll', HERE+'/rt.c', '-o', d+'/x'], capture_output=True, text=True)
+        r = subprocess.run(c+[d+'/p.ll', runtime(base, (['-DHEAP'] if g.heap else [])+(['-DWINDOW'] if g.window else [])+(['-DBLOCK'] if any(f in g.decl for f in ('rt_nextint', 'rt_ints')) and not any(f in g.decl for f in ('rt_token', 'rt_tokens', 'rt_line', 'rt_input')) else [])+(['-DNUR=1ULL'] if stress else []), small), '-o', d+'/x'], capture_output=True, text=True)
         if r.returncode: raise Err('backend:\n'+r.stderr[:3000])
         strip_sections(d+'/x'); data = open(d+'/x', 'rb').read()
         if os.path.exists(out): os.unlink(out)
         open(out, 'wb').write(data); os.chmod(out, 0o755)
+def runtime(base, defs, small):
+    """runtime library as LLVM bitcode, optimised for size (its hot loops are written out by hand); compiled once per configuration"""
+    import hashlib
+    src = open(HERE+'/rt.c', 'rb').read(); c = base+defs+['-Oz' if small else '-Os']; f = os.path.join(tempfile.gettempdir(), 'mote-rt-'+hashlib.sha1(src+repr(c).encode()).hexdigest()[:20]+'.o')
+    if not os.path.exists(f):
+        t = f'{f}.{os.getpid()}'; r = subprocess.run(c+['-c', HERE+'/rt.c', '-o', t], capture_output=True, text=True)
+        if r.returncode: raise Err('runtime:\n'+r.stderr[:3000])
+        os.replace(t, f)
+    return f
 def strip_sections(f):
     b = bytearray(open(f, 'rb').read())
     if b[4] != 2: return

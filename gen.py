@@ -2,6 +2,7 @@
 import struct as pystruct
 from parse import N, Err, walk
 from infer import F, C, show, REF, PSEUDO
+from kernel import kernel
 
 CMPI = {'==': 'eq', '!=': 'ne', '<': 'slt', '<=': 'sle', '>': 'sgt', '>=': 'sge'}
 CMPF = {'==': 'oeq', '!=': 'une', '<': 'olt', '<=': 'ole', '>': 'ogt', '>=': 'oge'}
@@ -32,7 +33,7 @@ class Gen:
         s.typetable()
         at = f'"target-cpu"="{s.o.cpu}" "target-features"="{s.o.feat}" "prefer-vector-width"="{s.o.vb*8}" "min-legal-vector-width"="{s.o.vb*8}"'
         s.glob += [f'@g.{n} = internal global {s.lt(F(s.inf.main.vars[n]))} {s.zero(F(s.inf.main.vars[n]))}' for n in sorted(s.inf.shared) if n in s.inf.main.vars]
-        return '\n'.join([f'target triple = "{s.o.triple}"', '@H = external global [0 x i8]']+s.glob+s.funs+sorted(s.decl.values())+[f'attributes #0 = {{ nounwind {at} }}', f'attributes #1 = {{ nounwind minsize optsize {at} }}', 'attributes #2 = { cold noreturn nounwind }']+s.md)+'\n'
+        return '\n'.join([f'target triple = "{s.o.triple}"', '@H = external global [0 x i8]']+s.glob+s.funs+sorted(s.decl.values())+[f'attributes #0 = {{ nounwind {at} }}', f'attributes #1 = {{ nounwind minsize optsize {at} }}', 'attributes #2 = { cold noreturn nounwind }', f'attributes #3 = {{ nounwind "target-cpu"="{s.o.cpu}" "target-features"="{s.o.feat}" "prefer-vector-width"="{min(s.o.vb*8, 256)}" }}']+s.md)+'\n'
     def analyse(s, insts):
         """call graph facts: which functions allocate, which are hot, whether regions are used at all"""
         def ty(i, e): return F(i.ty.get(id(e)))
@@ -261,7 +262,7 @@ class Gen:
         for (ln, kind), l in s.traps.items(): s.lbl(l); s.call('void', 'rt_trap', f'i64 {ln << 4 | kind}'); s.e('unreachable')
         al = [f'  {k} = alloca {t}, align {16 if t[0] == "[" else 8}' for k, t in s.alloca.items()]
         zi = [f'  store {t} {"0" if t[0] == "i" else fl(0) if t == "double" else "zeroinitializer"}, ptr {k}' for k, t in s.alloca.items() if k.startswith('%v.')]
-        sig = 'define void @mote_main() #0 {' if s.ismain else f'define internal fastcc {ret} @f.{i.name}({", ".join(ps)}) {"#0" if i.hot or i.loops else "#1"} {{'
+        sig = 'define void @mote_main() #3 {' if s.ismain else f'define internal fastcc {ret} @f.{i.name}({", ".join(ps)}) {"#3" if i.hot or i.loops else "#1"} {{'
         s.funs.append('\n'.join([sig, 'start:']+al+zi+['  br label %entry', 'entry:']+s.clean(s.out)+['}']))
     @staticmethod
     def clean(out):
@@ -317,7 +318,7 @@ class Gen:
         def rng(g):
             if g.k != 'rng' or g.a[3] is not None: return None
             lo, hi = s.ceval(i, g.a[1]), s.ceval(i, g.a[2])
-            if hi is None and g.a[2].k == 'dim' and g.a[2].a[0].k == 'var': hi = (s.dir.get(s.vkey(i, g.a[2].a[0].a[0]), ((None, None),))[0]+(None,))[g.a[2].a[1]]
+            if hi is None and g.a[2].k == 'dim' and g.a[2].a[0].k == 'var': hi = (s.shp.get(s.vkey(i, g.a[2].a[0].a[0]), (None, None))+(None,))[g.a[2].a[1]]
             return None if lo is None or hi is None else max(0, hi-lo+bool(g.a[4]))
         if x.k == 'lit': r = (len(x.a[0]),)
         elif x.k == 'mlit': r = (len(x.a[0]), len(x.a[0][0].a[0]))
@@ -330,7 +331,7 @@ class Gen:
         return r if n and 0 < n <= 1 << 28 else None
     def direct(s, insts):
         """variables holding number arrays of one constant shape that are only indexed, iterated and measured: no header, no heap"""
-        s.dir = {}; total = 0
+        s.dir = {}; s.shp = {}; total = 0                     # shp: assumed shapes, confirmed when every assignment agrees
         for again in range(3):
             ok, bad, good, sites = {}, set(), set(), {}
             for i in insts:
@@ -338,6 +339,7 @@ class Gen:
                     if n.k == 'set' and len(n.a[0]) == len(n.a[1]) == 1 and n.a[0][0].k == 'var':
                         t = n.a[0][0]; k = s.vkey(i, t.a[0]); c = F((i if k[0] == i.name else s.inf.main).vars.get(t.a[0]))
                         z = s.shape(i, n.a[1][0]) if c.k in ('L', 'X') and F(c.a[0]).k in ('i', 'f') and t.a[0] not in (i.f['ps'] if k[0] == i.name else ()) else None
+                        if z: s.shp.setdefault(k, z)
                         if z and ok.get(k, (z,))[0] == z: ok[k] = (z, F(c.a[0])); good.add(id(t)); sites.setdefault(k, []).append((i, n))
                         else: bad.add(k)
                     if n.k == 'idx' and n.a[0].k == 'var' or n.k == 'dim' and n.a[0].k == 'var': good.add(id(n.a[0]))
@@ -381,6 +383,7 @@ class Gen:
             for j, q in enumerate(vs): s.storep(s.dirat(k, j, p), q, ec)
         elif x.k == 'comp':
             s.unbind(x.a[1]); ix = []
+            s.dirdims = z
             if not s.kernel(x, None, p): r = s.enter(x, [N('expr', [x.a[1]])]); s.gens(x.a[0], lambda nx: s.storep(s.dirat(k, ix[0] if len(z) == 1 else s.op(f'add nsw i64 {s.op(f"mul nsw i64 {ix[0]}, {z[1]}")}, {ix[1]}'), p), s.bodyx(x.a[1]), ec), x.a[1], r, ix); s.leave(r)
         else:
             q = s.ex(x.a[1].a[0][0]) if x.k == 'bin' else ci(0); s.forrange('0', str(n), '1', lambda i, nx: s.storep(s.dirat(k, i, p), q, ec))
@@ -587,6 +590,7 @@ class Gen:
             H, B, NX, E = s.lab(), s.lab(), s.lab(), s.lab(); s.unbind(a[1]); r = s.enter(x, a[1]); s.open(r) if r else None; s.jmp(H); s.lbl(H); s.br(s.b1(s.ex(a[0])), B, E); s.lbl(B); s.loops.append((NX, E, r, len(s.regs))); sb = dict(s.bind); s.block(a[1]); s.merge(sb); s.loops.pop()
             s.jmp(NX); s.lbl(NX); s.reset(r); s.jmp(H); s.lbl(E); s.leave(r)
         elif k == 'for':
+            if s.unrolled(a[0], a[1], lambda: s.block(a[1])): return
             s.unbind(a[1]); E = s.lab(); r = s.enter(x, a[1])
             def body(nx):
                 s.loops.append((nx, E, r, len(s.regs))); s.block(a[1]); s.loops.pop()
@@ -608,6 +612,40 @@ class Gen:
         """end of a function region: drop its garbage, keep the result"""
         if ret is None: s.reset(s.freg); s.leave(s.freg, False); return None
         p = s.slot(s.lt(ret.t)); s.e(f'store {s.lt(ret.t)} {ret.r}, ptr {p}'); A, B = s.lab(), s.lab(); s.e(f'br i1 {s.call("i1", "rt_big")}, label %{A}, label %{B}, !prof !{s.unlikely()}'); s.lbl(A); s.e(f'store {s.lt(ret.t)} {s.collect(None, ret)}, ptr {p}'); s.jmp(B); s.lbl(B); s.leave(s.freg, False); return s.op(f'load {s.lt(ret.t)}, ptr {p}')
+    def nest(s, gs, cur=None, limit=32):
+        """all index tuples of a loop nest with constant bounds, or None if there are too many or they are unknown"""
+        if not gs: return [dict(cur or {})]
+        g = gs[0]; cur = cur or {}
+        if g.k != 'rng': return None
+        def ev(e):
+            if e.k == 'var' and e.a[0] in cur: return cur[e.a[0]]
+            if e.k == 'dim' and s.isdir(e.a[0]): return s.dir[s.vkey(s.i, e.a[0].a[0])][0][e.a[1]]
+            if e.k == 'bin' and e.a[0] in '+-' and len(e.a[0]) == 1: x, y = ev(e.a[1]), ev(e.a[2]); return None if x is None or y is None else x+y if e.a[0] == '+' else x-y
+            if e.k == 'var' and e.a[0] in s.bind and s.bind[e.a[0]].c is not None: return s.bind[e.a[0]].c
+            return s.ceval(s.i, e)
+        lo, hi, st = ev(g.a[1]), ev(g.a[2]), 1 if g.a[3] is None else ev(g.a[3])
+        if None in (lo, hi, st) or not all(isinstance(q, int) for q in (lo, hi, st)) or st == 0: return None
+        r = []; v = range(lo, hi+(bool(g.a[4]) if st > 0 else -bool(g.a[4])), st)
+        if len(v) > limit: return None
+        for i in v:
+            q = s.nest(gs[1:], {**cur, g.a[0]: i}, limit)
+            if q is None or len(r)+len(q) > limit: return None
+            r += q
+        return r
+    def unrolled(s, gs, body, run):
+        """loops with few constant iterations are written out; indices become constants and checks disappear"""
+        if s.o.small or s.nokern: return False
+        it = s.nest(gs); names = {g.a[0] for g in gs if g.k == 'rng'}; size = sum(1 for _ in walk(body))
+        if it is None or len(it)*size > 1500 or names & s.assigned_in(body) or any(n.k in ('break', 'continue', 'while', 'return') or n.k in ('for', 'comp', 'red') and not s.nested(n, names) for n in walk(body)): return False
+        s.unbind(body)
+        for ix in it:
+            sb = dict(s.bind)
+            for n, v in ix.items(): s.bind[n] = ci(v)
+            run(); s.bind = {k: v for k, v in s.bind.items() if k not in ix}; s.merge(sb)
+        return True
+    def nested(s, n, names):
+        """inner loop with constant bounds, given that the outer indices are constants"""
+        gs = n.a[1] if n.k == 'red' else n.a[0]; sb = s.bind; s.bind = {**sb, **{k: ci(1) for k in names}}; r = s.nest(gs) is not None; s.bind = sb; return r
     def merge(s, sb): s.bind = {k: v for k, v in sb.items() if k in s.bind}
     def unbind(s, b):
         for n in walk(b):
@@ -642,7 +680,11 @@ class Gen:
     def forrange(s, lo, hi, st, body, md='', down=False):
         """counted loop over i64 operands; body(index, next_label)"""
         p = s.slot('i64'); B, NX, E = s.lab(), s.lab(), s.lab(); s.e(f'store i64 {lo}, ptr {p}'); cc = 'sgt' if down else 'slt'
+        if s.nokern and not md: md = s.coldloop()
         s.br(s.op(f'icmp {cc} i64 {lo}, {hi}'), B, E); s.lbl(B); i = s.op(f'load i64, ptr {p}'); body(i, NX); s.jmp(NX); s.lbl(NX); j = s.op(f'add nsw i64 {s.op(f"load i64, ptr {p}")}, {st}'); s.e(f'store i64 {j}, ptr {p}'); s.br(s.op(f'icmp {cc} i64 {j}, {hi}'), B, E, md); s.lbl(E)
+    def coldloop(s):
+        """loops of a fallback path: small code, no vectors"""
+        a = len(s.md); s.md += [f'!{a} = distinct !{{!{a}, !{a+1}, !{a+2}}}', f'!{a+1} = !{{!"llvm.loop.unroll.disable"}}', f'!{a+2} = !{{!"llvm.loop.vectorize.enable", i1 false}}']; return f', !llvm.loop !{a}'
     def bound(s, e, inc, up=True):
         v = s.ex(e)
         if v.k == 'f': r = s.fpi('floor' if inc else 'ceil', v.r)
@@ -999,7 +1041,7 @@ class Gen:
         if l.k == 'h' and o == '*': return V('h', s.call('i32', 'rt_rep', f'i32 {l.r}', f'i64 {s.i64(r)}', f'i64 {s.st(F(l.t).a[0])[1]}'), l.t)
         if l.c is not None and r.c is not None and l.k in 'ib' and r.k in 'ib' and o not in ('/', '**') and not (o in ('//', '%') and r.c == 0):
             x, y = int(l.c), int(r.c)
-            if o not in ('<<', '>>') or 0 <= y < 64: v = {'+': lambda: x+y, '-': lambda: x-y, '*': lambda: x*y, '//': lambda: x//y, '%': lambda: x % y, '&': lambda: x & y, '|': lambda: x | y, '^': lambda: x ^ y, '<<': lambda: x << y, '>>': lambda: x >> y}[o](); return ci((v+(1 << 63)) % (1 << 64)-(1 << 63))
+            if o != '>>>' and (o not in ('<<', '>>') or 0 <= y < 64): v = {'+': lambda: x+y, '-': lambda: x-y, '*': lambda: x*y, '//': lambda: x//y, '%': lambda: x % y, '&': lambda: x & y, '|': lambda: x | y, '^': lambda: x ^ y, '<<': lambda: x << y, '>>': lambda: x >> y}[o](); return ci((v+(1 << 63)) % (1 << 64)-(1 << 63))
         if o == '**':
             if r.c is not None and l.k == 'f' or r.c is not None and r.c == .5:
                 if r.c == .5: return V('f', s.call('double', 'llvm.sqrt.f64', f'double {s.conv(l, C("f"))}'), C('f'))
@@ -1021,9 +1063,9 @@ class Gen:
             return V('f', q, f) if o == '//' else V('f', s.op(f'fsub double {x}, {s.op(f"fmul double {q}, {y}")}'), f)
         x, y = s.i64(l), s.i64(r); I = C('i', 63)
         if o in ('+', '-', '*', '&', '|', '^'): return V('i', s.op(f'{dict(zip("+-*&|^", ("add", "sub", "mul", "and", "or", "xor")))[o]} i64 {x}, {y}'), I)
-        if o in ('<<', '>>'):
+        if o in ('<<', '>>', '>>>'):
             if r.c is None and not (re is not None and s.nat(re) and s.ty(re).b <= 6): y = s.op(f'and i64 {y}, 63')
-            return V('i', s.op(f'{"shl" if o == "<<" else "ashr"} i64 {x}, {y}'), I)
+            return V('i', s.op(f'{"shl" if o == "<<" else "ashr" if o == ">>" else "lshr"} i64 {x}, {y}'), I)
         # // and % round down; natural operands use plain unsigned division
         nl = l.c is not None and l.c >= 0 or le is not None and s.nat(le); nr = r.c is not None and r.c > 0 or re is not None and s.nat(re)
         if r.c is None: s.guard(s.op(f'icmp ne i64 {y}, 0'), e, 2)
@@ -1090,6 +1132,15 @@ class Gen:
     def red(s, e):
         k, gs, b = e.a; t = s.ty(e)
         if k == 'sort': return s.sortq(e)
+        if k in ('sum', 'count', 'prod', 'min', 'max') and s.ty(b).k in ('i', 'f') and not s.o.small and not s.nokern and not any(n.k in ('set', 'aug', 'while', 'for') for n in walk(b)):
+            it = s.nest(gs, None, 16)
+            if it and len(it)*sum(1 for _ in walk(b)) <= 400 and not any(n.k in ('red', 'comp') and not s.nested(n, set(it[0])) for n in walk(b)):
+                sb = dict(s.bind); r = None; si, s.insum = s.insum, k == 'sum'
+                for ix in it:
+                    s.bind.update({n: ci(v) for n, v in ix.items()}); v = s.ex(b)
+                    if k == 'count': v = V('i', s.i64(V('b', s.b1(v), C('i', 1), v.c)), C('i', 1), None if v.c is None else int(bool(v.c)))
+                    r = v if r is None else s.pick(k, r, v) if k in ('min', 'max') else s.arith('*' if k == 'prod' else '+', r, v, None, None, e, FAST if 'f' in (r.k, v.k) else '')
+                s.bind = sb; s.insum = si; return r if t.k != 'f' or r.k == 'f' else V('f', s.conv(r, C('f')), C('f'))
         s.unbind(b); r = s.enter(e, [N('expr', [b])]); arg = k.startswith('arg'); mm = 'max' if 'max' in k else 'min'; E = s.lab(); bt = s.ty(b)
         if k in ('any', 'all'):
             p = s.slot('i1'); s.e(f'store i1 {"false" if k == "any" else "true"}, ptr {p}')
@@ -1146,7 +1197,23 @@ class Gen:
                 s.gens(gs, f, b, r); s.leave(r); return V('h', h, t)
             d = s.hdr(h, 0); r = s.enter(e, [N('expr', [b])]); s.gens(gs, lambda nx: s.storep(s.at(d, ix[0], ec), s.into(h, s.bodyx(b), ec, t), ec), b, r, ix); s.leave(r); return V('h', h, t)
         h = s.call('i32', 'rt_list', 'i64 0', f'i64 {z}'); r = s.enter(e, [N('expr', [b])]); s.gens(gs, lambda nx: s.push(h, s.bodyx(b), t), b, r); s.leave(r); return V('h', h, t)
-    def kernel(s, e, into=None, ptr=None): return None
+    nokern = 0
+    def reaches(s, i, goal):
+        seen, todo = set(), list(i.calls.values())
+        while todo:
+            x = todo.pop()
+            if x is goal: return True
+            if id(x) not in seen: seen.add(id(x)); todo += x.calls.values()
+        return False
+    def kernel(s, e, into=None, ptr=None):
+        """try the lane engine.  For arrays: when an index check fails at run time the ordinary code runs instead"""
+        r = kernel(s, e, into, ptr)
+        if r == 'both':
+            E = s.fallback; s.nokern += 1; t = s.ty(e); ec = F(t.a[0]); ix = []; gs, b = e.a
+            if ptr: at = lambda: s.op(f'getelementptr {s.st(ec)[0]}, ptr {ptr}, i64 {ix[0] if len(gs) == 1 else s.op(f"add i64 {s.op(f"mul i64 {ix[0]}, {s.dirdims[1]}")}, {ix[1]}")}')
+            else: d = s.hdr(into, 0); w = s.op(f'zext i32 {s.hdr(into, 3)} to i64'); at = lambda: s.at(d, ix[0] if len(gs) == 1 else s.op(f'add i64 {s.op(f"mul i64 {ix[0]}, {w}")}, {ix[1]}'), ec)
+            s.gens(gs, lambda nx: s.storep(at(), s.bodyx(b), ec), b, None, ix); s.jmp(E); s.lbl(E); s.nokern -= 1; return True
+        return r
     def order(s, v, c):
         """64 bit word that sorts like v; kind 1 = string compared at the end"""
         c = F(c)
@@ -1165,10 +1232,11 @@ class Gen:
         ec = F(t.a[0]); z = s.st(ec)[1]; pm = s.call('i32', 'rt_list', f'i64 {n}', 'i64 4'); pc = C('i', 32); s.forrange('0', n, '1', lambda i, nx: s.storep(s.at(s.hdr(pm, 0), i, pc), V('i', i, pc), pc))
         for p, kd in reversed(keys): s.call('void', 'rt_sortby', f'i64 {s.op(f"ptrtoint ptr {p} to i64")}', f'i32 {pm}', f'i64 {n}', f'i64 {kd}')
         o = s.call('i32', 'rt_list', f'i64 {n}', f'i64 {z}'); s.forrange('0', n, '1', lambda i, nx: s.storep(s.at(s.hdr(o, 0), i, ec), s.loadp(s.at(s.hdr(h, 0), s.loadp(s.at(s.hdr(pm, 0), i, pc), pc).r, ec), ec), ec)); return V('h', o, t)
-    def sortlist(s, v, e):
+    def sortlist(s, v, e, x=None):
         t = F(v.t); ec = F(t.a[0]); z = s.st(ec)[1]
         if ec.k in ('i', 'f', 'S') and not (ec.k == 'f' and z == 4):
-            h = s.call('i32', 'rt_sub', f'i32 {v.r}', 'i64 0', f'i64 {1 << 62}', f'i64 {z}', 'i64 0'); s.call('void', 'rt_sort', f'i32 {h}', f'i64 {1 if ec.k == "S" else 2 if ec.k == "f" else 3 if ec.fix == "i32" else 0}', f'i64 {z}'); return V('h', h, t)
+            own = x is not None and (x.k in ('comp', 'lit', 'slice', 'typed') or x.k == 'bin' or x.k == 'var' and not s.isvar(s.i, x.a[0]) or x.k == 'call' and id(x) not in s.i.calls and x.a[0] not in s.inf.fields and x.a[0] not in ('pop', 'get'))       # a temporary is sorted in place
+            h = v.r if own else s.call('i32', 'rt_sub', f'i32 {v.r}', 'i64 0', f'i64 {1 << 62}', f'i64 {z}', 'i64 0'); s.call('void', 'rt_sort', f'i32 {h}', f'i64 {1 if ec.k == "S" else 2 if ec.k == "f" else 3 if ec.fix == "i32" else 0}', f'i64 {z}'); return V('h', h, t)
         if ec.k != 'T': raise Err(f'line {e.ln}: cannot sort a {show(t)}; use  sort x in a: key')
         n = s.hlen(v.r); W = C('i', 63); keys = []
         for j, c in enumerate(ec.a):
@@ -1237,7 +1305,7 @@ class Gen:
         if f in ('upper', 'lower'): return S1(s.call('i64', 'rt_case', f'i64 {v[0].r}', f'i32 {int(f == "upper")}'))
         if f == 'trim': return S1(s.call('i64', 'rt_trim', f'i64 {v[0].r}'))
         if f in ('starts', 'ends'): return B(s.call('i1', f'rt_{f}', f'i64 {v[0].r}', f'i64 {v[1].r}'))
-        if f == 'sort': return s.sortlist(v[0], e)
+        if f == 'sort': return s.sortlist(v[0], e, args[0])
         if f == 'rev':
             if v[0].k == 'S': return S1(s.call('i64', 'rt_srev', f'i64 {v[0].r}'))
             ec = F(t.a[0]); n = s.hlen(v[0].r); h = s.call('i32', 'rt_list', f'i64 {n}', f'i64 {s.st(ec)[1]}'); s.forrange('0', n, '1', lambda i, nx: s.storep(s.at(s.hdr(h, 0), i, ec), s.loadp(s.at(s.hdr(v[0].r, 0), s.op(f'sub i64 {s.op(f"sub i64 {n}, 1")}, {i}'), ec), ec), ec)); return V('h', h, t)

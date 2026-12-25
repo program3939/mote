@@ -11,7 +11,7 @@ class N:
 
 QUANT = {'sum', 'prod', 'max', 'min', 'count', 'any', 'all', 'argmax', 'argmin', 'sort'}
 KEY = {'for', 'while', 'if', 'elif', 'else', 'in', 'by', 'and', 'or', 'not', 'return', 'break', 'continue', 'struct', 'use', 'nil', 'global', 'pass'} | (QUANT - {'sort'})
-PREFIX = {'len', 'sqrt', 'abs', 'int', 'float', 'str', 'floor', 'ceil', 'chr', 'sort', 'rev', 'ones', 'exp', 'log', 'sin', 'cos', 'tan', 'atan', 'put', 'pop', 'keys', 'vals', 'copy', 'trim', 'upper', 'lower', 'read', 'exit', 'bytes', 'clear', 'bits'}
+PREFIX = {'len', 'sqrt', 'abs', 'int', 'float', 'str', 'floor', 'ceil', 'chr', 'sort', 'rev', 'ones', 'exp', 'log', 'sin', 'cos', 'tan', 'atan', 'put', 'pop', 'keys', 'vals', 'copy', 'trim', 'upper', 'lower', 'read', 'exit', 'bytes', 'clear', 'bits', 'tally'}
 TYPED = {'u8', 'u16', 'i32', 'u32', 'i64', 'f32', 'f64'}
 
 TOK = re.compile(r'''
@@ -20,7 +20,7 @@ TOK = re.compile(r'''
 |(?P<id>[A-Za-z_]\w*)
 |(?P<str>"(?:\\.|[^"\\])*")
 |(?P<chr>'(?:\\.|[^'\\])')
-|(?P<op>\*\*=|\*\*|//=|//|\.\.=|\.\.|==|!=|<=|>=|<<=|>>=|<<|>>|[-+*/%&|^]=|[-+*/%&|^~<>=()\[\]{},:;?.])
+|(?P<op>\*\*=|\*\*|//=|//|\.\.=|\.\.|==|!=|<=|>=|<<=|>>=|>>>|<<|>>|[-+*/%&|^]=|[-+*/%&|^~<>=()\[\]{},:;?.])
 ''', re.X)
 ESC = {'n': '\n', 't': '\t', 'r': '\r', '0': '\0', 'e': '\x1b'}
 
@@ -85,7 +85,7 @@ def lex(src):
     while len(ind) > 1: ind.pop(); out.append(('DEDENT', None, 0, 0))
     out.append(('EOF', None, 0, 0)); return out
 
-BIN = [('or',), ('and',), None, ('==', '!=', '<', '<=', '>', '>=', 'in'), ('|',), ('^',), ('&',), ('<<', '>>'), ('+', '-'), ('*', '/', '//', '%')]
+BIN = [('or',), ('and',), None, ('==', '!=', '<', '<=', '>', '>=', 'in'), ('|',), ('^',), ('&',), ('<<', '>>', '>>>'), ('+', '-'), ('*', '/', '//', '%')]
 CMP, ADD = 3, 8
 
 class Parser:
@@ -404,8 +404,10 @@ class Parser:
                     if s.genstart() and s.hascolon(): g, b = s.quant('sort'); s.need(')'); return N('red', 'sort', g, b, ln=ln)
                     s.p -= 1
             if s.at('(') and not (var and s.t[s.p][3]):
-                s.p += 1; return N('call', v, s.args(), ln=ln)
-            if (v in PREFIX or v in s.fnames or v in s.structs) and not var and s.operand(): return N('call', v, [s.unary()], ln=ln)
+                s.p += 1; a = s.args(); return s.tally(a[0], ln) if v == 'tally' and v not in s.fnames and len(a) == 1 else N('call', v, a, ln=ln)
+            if (v in PREFIX or v in s.fnames or v in s.structs) and not var and s.operand():
+                if v == 'tally' and v not in s.fnames: return s.tally(s.unary(), ln)
+                return N('call', v, [s.unary()], ln=ln)
             if v in TYPED and s.at('['):
                 s.p += 1; n = s.expr(); s.need(']'); return N('typed', v, n, ln=ln)
             return N('var', s.scope.get(v, v), ln=ln)
@@ -434,6 +436,10 @@ class Parser:
                 if not s.at('}'): s.need(',')
             return N('map', m, ln=ln)
         s.err('unexpected token')
+    def tally(s, x, ln):
+        """tally x  =  map from every element to its number of occurrences, without storing x"""
+        m, w = s.fresh('m'), s.fresh('w'); V = lambda n: N('var', n, ln=ln)
+        return N('block', [N('set', [V(m)], [N('map', [], ln=ln)], ln=ln), N('for', [N('each', [w], x, ln=ln)], [N('aug', N('idx', V(m), [V(w)], ln=ln), '+', N('num', 1), ln=ln)], ln=ln)], V(m), ln=ln)
     def hascolon_q(s):
         """sort NAME ... : key   on the rest of the line"""
         d = q = 0; i = s.p
