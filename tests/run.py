@@ -241,6 +241,7 @@ t('n=len args+3\na=[i<n: (i+1)%3]\nx=0\nfor i<100:\n x+=a[i]\n if a[i]==0: break
 t('a=[1]\nfor i<10:\n x=a[i]\n a.push(x+1)\nlen a,a[-1]\ngrow(q,v)=\n q.push(v)\nb=[5]\nfor i<4:\n y=b[i]\n grow(b,y*2)\nb\no=[0,0,0]\nfor i<5: o[i]=i\n', '11 11\n5 10 20 40 80\nerror in line 14: index out of range')
 t('a=[1,2,3,4,5]\nfor i in 0..7 by 3: a[i+1]=9\na\n', 'error in line 2: index out of range')
 t('a=[1,2,3,4,5]\nfor i in 0..5 by 3: a[i+1]=9\na\nfor i in 0..5 by 2,a[i]: a[i]\nfor i in -1..3:\n a[i]\n', '1 9 3 4 9\n1\n3\n9\nerror in line 6: index out of range')
+t('s="3.14e+5-x"\nn=0\nfor c in s: n=n*2+(c in ".eE+-")\nn\nfor c in s: if c in "xyz": "x"\n300 in "a",-1 in "az",353 in "a",\'a\' in "az|",\'|\' in "az|",\'b\' in "az|",97 in "a~"\n', '154\nx\n0 0 1 1 1 0 1')
 CFG = {'native': {}, 'small': dict(small=True), 'sse2': dict(cpu='x86-64'), 'stress': dict(stress=True), 'avx2': dict(cpu='x86-64-v3')}
 def job(j):
     (src, want, inp, args), sel = j; res = {}; d = tempfile.mkdtemp()

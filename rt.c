@@ -141,7 +141,8 @@ NI u64 rt_win(u64 s) { u64 n = SN(s), q = hp; hp += n; memcpy((u8 *)q, SP(s), n)
 INL u64 rt_own(u64 s) { return INWIN(SP(s)) ? rt_win(s) : s; }
 INL u64 rt_kin(u32 o, u64 s) { return __builtin_expect((u64)o << 3 < rt_rm, 0) ? rt_keep(s) : rt_own(s); }
 NI void rt_enter(Reg *s) { *s = (Reg){rt_rm, rt_pin1, pinacc, rsb, rthr, plb}; rt_rm = hp; if (!rdepth++) rt_r0 = hp; rt_pin1 = pinacc = ~0ULL; rsb = rsn; plb = pln; rthr = NUR; }
-NI void rt_leave(Reg *s) { u64 o = s->rm, p = rt_pin1 < pinacc ? rt_pin1 : pinacc; rt_rm = o; rthr = s->thr; plb = s->plb; rdepth--; if (!o) { rt_r0 = rt_pin1 = pinacc = ~0ULL; rsn = rsb = pln = plb = 0; return; }
+NI void rt_leave(Reg *s) { u64 o = s->rm, p = rt_pin1 < pinacc ? rt_pin1 : pinacc; u64 lim = NUR > 1 && rthr > NUR ? rt_rm - o + rthr : 0;      /* what a collection in here found alive need not be examined again right away by the enclosing region */
+  rt_rm = o; rthr = s->thr > lim ? s->thr : lim; plb = s->plb; rdepth--; if (!o) { rt_r0 = rt_pin1 = pinacc = ~0ULL; rsn = rsb = pln = plb = 0; return; }
   u64 j = rsb; for (u64 i = rsb; i < rsn; i++) if ((u64)rs[i].o << 3 < o) rs[j++] = rs[i]; rsn = j; rsb = s->rsb; pinacc = s->acc; if (p >= o) p = ~0ULL; rt_pin1 = p < s->pin ? p : s->pin; }
 static struct { u64 end, lim; } ap[4]; static u32 apn;                                                        /* strings being appended to: end of text, end of reserved space */
 NI static int iterslow(void) { if (rt_pin1 >= rt_rm && rsn == rsb) { u64 k = plb; for (u64 i = plb; i < pln; i++) { u32 *h = (u32 *)A(pl[i].o); if ((u64)pl[i].o << 3 < rt_rm) { if (~pl[i].b) pl[k++] = pl[i]; } else if (h[0] == pl[i].b) pfree((u64)h[0] << 3, (u64)h[2] * h[3]); } pln = plb = k; for (int i = 0; i < 4; i++) if (ap[i].lim > rt_rm) ap[i].end = 0;                                      /* reserves inside the region are gone, older ones stay */
@@ -169,7 +170,8 @@ NI void rt_cend(void) { u64 rn = rsn - rsb, hm = rn < 2 ? 1 : (2ULL << (64 - __b
   for (u64 i = rsb; i < rsn; i++) { u32 o = rs[i].o; if (YOUNG((u64)o << 3)) continue; u64 j = o * 0x9E3779B1u & hm; while (hs[j] && hs[j] != o) j = (j + 1) & hm; if (hs[j]) continue; hs[j] = o; gobj((u64)o << 3, rs[i].t); }
   while (wn) { wn--; Rem r = wl[wn]; gobj(((u64)r.o << 3) + gdelta, r.t); }
   u64 k = plb; for (u64 i = plb; i < pln; i++) { u64 a = (u64)pl[i].o << 3; if (YOUNG(a)) { u64 j = (a - rt_rm) >> 3; if (gmark[j >> 6] >> (j & 63) & 1) { pl[k++] = (Own){*(u32 *)a, pl[i].b}; } else { u32 *h = (u32 *)a; if (h[0] == pl[i].b) pfree((u64)h[0] << 3, (u64)h[2] * h[3]); } } else pl[k++] = pl[i]; } pln = k;
-  u64 n = gto - rt_rm; memmove((u8 *)rt_rm, (u8 *)rt_rm + gdelta, n); if (gto + gdelta > hw) hw = gto + gdelta; hp = gto; rthr = 3 * n + gscan + NUR; for (int i = 0; i < 4; i++) if (ap[i].lim > rt_rm) ap[i].end = 0;                                      /* reserves inside the region are gone, older ones stay */
+  u64 n = gto - rt_rm; memmove((u8 *)rt_rm, (u8 *)rt_rm + gdelta, n); if (gto + gdelta > hw) hw = gto + gdelta; hp = gto; rthr = (n > (gtop - rt_rm) / 4 * 3 ? 6 : 3) * n + gscan + NUR;                 /* nearly everything survived: a growing structure, look again later */
+  for (int i = 0; i < 4; i++) if (ap[i].lim > rt_rm) ap[i].end = 0;                                      /* reserves inside the region are gone, older ones stay */
  
   if (rsn > rsb) { rt_rm = hp; if (rt_pin1 < pinacc) pinacc = rt_pin1; rt_pin1 = ~0ULL; rsb = rsn; plb = pln; if (rdepth == 1) { rt_r0 = hp; rsn = rsb = 0; pln = plb = 0; } } }          /* survivors of the outermost region are permanent from now on */
 

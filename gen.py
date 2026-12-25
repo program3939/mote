@@ -1122,6 +1122,9 @@ class Gen:
             return V('b', s.call('i1', 'rt_mhas', f'i32 {r.r}', f'i64 {k}', f'i64 {kd}', f'i64 {es}'), C('i', 1))
         if c.k == 'S':
             if l.k in 'ib': l = V('S', s.call('i64', 'rt_chr', f'i64 {s.i64(l)}'), C('S'))
+            t = r.c if isinstance(r.c, (str, bytes)) else None; t = t.encode('utf-8', 'surrogateescape') if isinstance(t, str) else t
+            if t and l.k == 'i' and max(t)-min(t) < 64:                          # one byte out of a constant set: bit test
+                x = s.op(f'sub i64 {s.i64(l)}, {min(t)}'); m = sum(1 << b-min(t) for b in set(t)); m -= (m >> 63) << 64; q = s.op(f'lshr i64 {m}, {s.op(f"and i64 {x}, 63")}'); return V('b', s.op(f'and i1 {s.op(f"icmp ult i64 {x}, 64")}, {s.op(f"trunc i64 {q} to i1")}'), C('i', 1))
             return V('b', s.op(f'icmp sge i64 {s.call("i64", "rt_find", f"i64 {r.r}", f"i64 {l.r}", "i64 0")}, 0'), C('i', 1))
         ec = F(c.a[0]); p = s.slot('i1'); s.e(f'store i1 false, ptr {p}'); E = s.lab()
         def f(i, nx): q = s.cmp('==', s.loadp(s.at(s.hdr(r.r, 0), i, ec), ec), l, e); A = s.lab(); s.br(s.b1(q), A, nx); s.lbl(A); s.e(f'store i1 true, ptr {p}'); s.jmp(E); s.dead()
