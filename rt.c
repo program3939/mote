@@ -287,6 +287,7 @@ void rt_fix(double x, i64 p, i64 width) { if (__builtin_expect(x - x != 0, 0)) {
   else fixbig(x, p);
   if (width) { u64 s = rt_send(); rt_strw(s, width, 0); } }
 
+/* String keys take three words: their first 16 bytes and the string itself, so that short keys are found without touching their text. */
 /* ---- maps: open addressing, entries {key, value} inline, an all zero key marks a free slot; slot number mask+1 holds the real zero key.
    Slots form groups of four (one cache line for the usual 16 byte entries).  A key lives in the first group from its home group on that had room,
    and integer keys are compared with a whole group without branching, so that cache misses of neighbouring operations overlap. */
@@ -301,9 +302,10 @@ HOT u64 hstr(u64 s) { if (LIKELY(SN(s) <= 16)) { const u64 *q = (const u64 *)SP(
   const u8 *p = SP(s); u64 n = SN(s), h = n * 0x9E3779B97F4A7C15ULL; while (n > 16) { h = mix(h ^ *(const u64 *)p, 0xA0761D6478BD642FULL ^ *(const u64 *)(p + 8)); p += 16; n -= 16; } if (n > 8) return mix(h ^ *(const u64 *)p, 0xE7037ED1A0B428DBULL ^ *(const u64 *)(p + n - 8)); return mix(h ^ ld(p, n), 0xE7037ED1A0B428DBULL); }
 /* key kinds: 0 int, 1 string, k>=2: tuple of k-1 plain words behind a pointer */
 HOT u64 hkey(u64 k, int kind) { if (kind == 0) return k * 0x9E3779B97F4A7C15ULL; if (kind == 1) return hstr(k); u64 h = 0x9E3779B97F4A7C15ULL; const u64 *p = (const u64 *)k; for (int i = 0; i < kind - 1; i++) h = mix(h ^ p[i], 0xE7037ED1A0B428DBULL); return h; }
-HOT int same(const u64 *e, u64 k, int kind) { if (kind == 0) return *e == k; if (kind == 1) { if (SN(*e) != SN(k)) return 0; if (LIKELY(SN(k) <= 16)) { const u64 *p = (const u64 *)SP(*e), *q = (const u64 *)SP(k), *l = low[SN(k)]; return !((p[0] ^ q[0]) & l[0] | (p[1] ^ q[1]) & l[1]); } return rt_seq(*e, k); } const u64 *p = (const u64 *)k; for (int i = 0; i < kind - 1; i++) if (e[i] != p[i]) return 0; return 1; }
-#define KW(kind) ((kind) < 2 ? 1 : (kind) - 1)
-HOT int isz(const u64 *k, int kind) { u64 x = 0; for (int i = 0; i < KW(kind); i++) x |= k[i]; return !x; }
+HOT int same(const u64 *e, u64 k, int kind) { if (kind == 0) return *e == k; if (kind == 1) { u64 n = SN(k), f = n < 16 ? n : 16; const u64 *q = (const u64 *)SP(k), *l = low[f]; if (((q[0] & l[0]) ^ e[0]) | ((q[1] & l[1]) ^ e[1]) | (SN(e[2]) ^ n)) return 0; return LIKELY(n <= 16) || rt_seq(e[2], k); } if (kind == 1) { if (SN(*e) != SN(k)) return 0; if (LIKELY(SN(k) <= 16)) { const u64 *p = (const u64 *)SP(*e), *q = (const u64 *)SP(k), *l = low[SN(k)]; return !((p[0] ^ q[0]) & l[0] | (p[1] ^ q[1]) & l[1]); } return rt_seq(*e, k); } const u64 *p = (const u64 *)k; for (int i = 0; i < kind - 1; i++) if (e[i] != p[i]) return 0; return 1; }
+#define KW(kind) ((kind) == 0 ? 1 : (kind) == 1 ? 3 : (kind) - 1)
+#define KEYAT(e, kind) ((kind) == 0 ? (e)[0] : (kind) == 1 ? (e)[2] : (u64)(e))
+HOT int isz(const u64 *k, int kind) { if (kind == 1) return !k[2]; u64 x = 0; for (int i = 0; i < KW(kind); i++) x |= k[i]; return !x; }
 HOT u64 kfirst(u64 k, int kind) { return kind == 0 ? !k : kind == 1 ? !SN(k) : isz((const u64 *)k, kind); }
 u32 rt_map(void) { u64 p = talloc(16); M *m = (M *)p; m->d = m->n = m->mask = m->z = 0; return p >> 3; }
 #define SLOT(m, i) ((u64 *)(A((m)->d) + (u64)(i) * (es * 8)))
@@ -320,37 +322,38 @@ HOT u32 geq(const u64 *e, u64 k, u64 es) {
   if (es == 2) { __m256i q = _mm256_set1_epi64x(k); return (_mm256_movemask_pd((__m256d)_mm256_cmpeq_epi64(*(const __m256i *)e, q)) | _mm256_movemask_pd((__m256d)_mm256_cmpeq_epi64(*(const __m256i *)(e + 4), q)) << 4) & 0x55; }
 #endif
   return (e[0] == k) | (e[es] == k) << 2 | (e[2 * es] == k) << 4 | (e[3 * es] == k) << 6; }
-HOT u64 *mfind(const M *m, u64 k, u64 h, int kind, u64 es) { if (kind == 0 && m->mask < 4096) { u64 *e = SLOT(m, EXACT(h, m->mask)); if (LIKELY(*e == k)) return e; }
+HOT u64 *mfind(const M *m, u64 k, u64 h, int kind, u64 es) { if (kind == 1) { u64 *e = SLOT(m, EXACT(h, m->mask)); if (LIKELY(same(e, k, 1))) return e; }
+  if (kind == 0 && m->mask < 4096) { u64 *e = SLOT(m, EXACT(h, m->mask)); if (LIKELY(*e == k)) return e; }
   for (u32 i = HOME(h, m->mask);; i = (i + 4) & m->mask) { u64 *e = SLOT(m, i);
     if (kind == 0) { u32 r = geq(e, k, es); if (LIKELY(r)) return e + (__builtin_ctz(r) >> 1) * es; if (LIKELY(geq(e, 0, es))) return 0; }
     else { int f = 0; G4(if (isz(e, kind)) f = 1; else if (same(e, k, kind)) return e;) if (f) return 0; } } }
-HOT u64 *mfree(const M *m, u64 h, int kind, u64 es) { for (u32 i = HOME(h, m->mask);; i = (i + 4) & m->mask) { u64 *e = SLOT(m, EXACT(h, m->mask)); if (i == HOME(h, m->mask) && isz(e, kind)) return e; e = SLOT(m, i); if (kind < 2 && es == 2) { u32 r = geq(e, 0, 2); if (LIKELY(r)) return e + __builtin_ctz(r); continue; } G4(if (isz(e, kind)) return e;) } }
+HOT u64 *mfree(const M *m, u64 h, int kind, u64 es) { for (u32 i = HOME(h, m->mask);; i = (i + 4) & m->mask) { u64 *e = SLOT(m, EXACT(h, m->mask)); if (i == HOME(h, m->mask) && isz(e, kind)) return e; e = SLOT(m, i); if (kind == 0 && es == 2) { u32 r = geq(e, 0, 2); if (LIKELY(r)) return e + __builtin_ctz(r); continue; } G4(if (isz(e, kind)) return e;) } }
 HOT void grow_(u32 h, int kind, u64 es) { M *m = MH(h), o = *m; if ((u64)m == (u64)rt_empty) rt_trap(4); u32 on = o.d ? o.mask + 1 : 0, nn = on ? on * 2 : 8; u64 b = ((u64)nn + 1) * es * 8 + 56; int young = (u64)h << 3 >= rt_rm && rt_rm; u64 p = young ? talloc(b) : palloc(b);
-  if (young ? p < hw : 1) memset((u8 *)p, 0, b); m->d = ((p + 63) & ~63ULL) >> 3; m->mask = nn - 1; m->z = es * 8; if (on) { for (u32 i = 0; i < on; i++) { u64 *e = SLOT(&o, i); if (isz(e, kind)) continue; u64 *q = mfree(m, hkey(kind < 2 ? *e : (u64)e, kind), kind, es); for (u64 a = 0; a < es; a++) q[a] = e[a]; }
+  if (young ? p < hw : 1) memset((u8 *)p, 0, b); m->d = ((p + 63) & ~63ULL) >> 3; m->mask = nn - 1; m->z = es * 8; if (on) { for (u32 i = 0; i < on; i++) { u64 *e = SLOT(&o, i); if (isz(e, kind)) continue; u64 *q = mfree(m, hkey(KEYAT(e, kind), kind), kind, es); for (u64 a = 0; a < es; a++) q[a] = e[a]; }
     u64 *e = SLOT(&o, on), *q = SLOT(m, nn); for (u64 a = 0; a < es; a++) q[a] = e[a]; if (!young) pfree((u64)o.d << 3, ((u64)on + 1) * es * 8); } if (!young) owns(h, (u64)m->d << 3); }
 /* everything that is not a hit in the home slot: probe, insert, grow */
 HOT u64 ref_(u32 h, u64 k, int kind, u64 es) { M *m = MH(h); if (!m->d) grow_(h, kind, es); if (ZERO(k)) { if (!(m->n & Z0)) m->n += Z0 + 1; return (u64)(SLOT(m, m->mask + 1) + KW(kind)); }
   u64 hs = hkey(k, kind), *e = mfind(m, k, hs, kind, es); if (LIKELY(e)) return (u64)(e + KW(kind)); if ((m->n & ~Z0) >= (m->mask + 1) / 4 * 3) grow_(h, kind, es);
-  e = mfree(m, hs, kind, es); if (kind < 2) *e = kind == 1 ? rt_kin(h, k) : k; else for (int a = 0; a < kind - 1; a++) e[a] = ((u64 *)k)[a]; m->n++; return (u64)(e + KW(kind)); }
+  e = mfree(m, hs, kind, es); if (kind == 0) *e = k; else if (kind == 1) { u64 n = SN(k), f = n < 16 ? n : 16; const u64 *q = (const u64 *)SP(k), *l = low[f]; e[0] = q[0] & l[0]; e[1] = q[1] & l[1]; e[2] = rt_kin(h, k); } else for (int a = 0; a < kind - 1; a++) e[a] = ((u64 *)k)[a]; m->n++; return (u64)(e + KW(kind)); }
 HOT u64 get_(u32 h, u64 k, int kind, u64 es) { M *m = MH(h); if (!m->n) return 0; u64 *e = ZERO(k) ? m->n & Z0 ? SLOT(m, m->mask + 1) : 0 : mfind(m, k, hkey(k, kind), kind, es); return e ? (u64)(e + KW(kind)) : 0; }
 /* the common shapes get their own compact copies: integer or string key, one word of value */
 NI static u64 ref_i(u32 h, u64 k) { return ref_(h, k, 0, 2); }
-NI static u64 ref_s(u32 h, u64 k) { return ref_(h, k, 1, 2); }
+NI static u64 ref_s(u32 h, u64 k) { return ref_(h, k, 1, 4); }
 NI static u64 ref_g(u32 h, u64 k, int kind, u64 es) { return ref_(h, k, kind, es); }
-NI static u64 get_s(u32 h, u64 k) { return get_(h, k, 1, 2); }
+NI static u64 get_s(u32 h, u64 k) { return get_(h, k, 1, 4); }
 NI static u64 get_i(u32 h, u64 k) { return get_(h, k, 0, 2); }
 NI static u64 get_g(u32 h, u64 k, int kind, u64 es) { return get_(h, k, kind, es); }
 /* address of the value; missing keys are inserted with a zero value */
 INL u64 rt_mref(u32 h, u64 k, i64 kind, i64 es) { if (kind == 0 && es == 2) { M *m = MH(h); if (LIKELY(m->d != 0 && k)) { u64 h1 = k * 0x9E3779B97F4A7C15ULL, *e; if (m->mask < 4096) { e = SLOT(m, EXACT(h1, m->mask)); if (LIKELY(*e == k)) return (u64)(e + 1); }     /* small tables: the branch predicts well */
-  e = SLOT(m, HOME(h1, m->mask)); u32 r = geq(e, k, 2); if (LIKELY(r)) return (u64)(e + __builtin_ctz(r) + 1); } return ref_i(h, k); } return kind == 1 && es == 2 ? ref_s(h, k) : ref_g(h, k, kind, es); }
-HOT u64 find(u32 h, u64 k, i64 kind, i64 es) { return kind == 0 && es == 2 ? get_i(h, k) : kind == 1 && es == 2 ? get_s(h, k) : get_g(h, k, kind, es); }
+  e = SLOT(m, HOME(h1, m->mask)); u32 r = geq(e, k, 2); if (LIKELY(r)) return (u64)(e + __builtin_ctz(r) + 1); } return ref_i(h, k); } return kind == 1 && es == 4 ? ref_s(h, k) : ref_g(h, k, kind, es); }
+HOT u64 find(u32 h, u64 k, i64 kind, i64 es) { return kind == 0 && es == 2 ? get_i(h, k) : kind == 1 && es == 4 ? get_s(h, k) : get_g(h, k, kind, es); }
 /* address of the value, or of zeros */
 INL u64 rt_mget(u32 h, u64 k, i64 kind, i64 es) { u64 e = find(h, k, kind, es); return e ? e : (u64)none; }
 INL _Bool rt_mhas(u32 h, u64 k, i64 kind, i64 es) { return find(h, k, kind, es) != 0; }
 void rt_mdel(u32 h, u64 k, i64 kind, i64 es) { M *m = MH(h); if (!m->n) return; u64 *e; if (ZERO(k)) { if (m->n & Z0) { e = SLOT(m, m->mask + 1); for (i64 a = 0; a < es; a++) e[a] = 0; m->n -= Z0 + 1; } return; } e = mfind(m, k, hkey(k, kind), kind, es); if (!e) return;
   u32 mask = m->mask, i = ((u8 *)e - A(m->d)) / (es * 8);
   for (u32 j = i & ~3u;;) { int full = 1; for (u32 g = i & ~3u; g < (i & ~3u) + 4; g++) full &= !isz(SLOT(m, g), kind); if (!full) break;                /* no key was pushed past a group with room */
-    u32 at = ~0u; for (j = ((i & ~3u) + 4) & mask;; j = (j + 4) & mask) { int room = 0; for (u32 g = j; g < j + 4; g++) { u64 *q = SLOT(m, g); if (isz(q, kind)) { room = 1; continue; } u32 home = HOME(hkey(kind < 2 ? *q : (u64)q, kind), mask); if (((j - home) & mask) >= ((j - (i & ~3u)) & mask)) { at = g; break; } } if (at != ~0u || room) break; }
+    u32 at = ~0u; for (j = ((i & ~3u) + 4) & mask;; j = (j + 4) & mask) { int room = 0; for (u32 g = j; g < j + 4; g++) { u64 *q = SLOT(m, g); if (isz(q, kind)) { room = 1; continue; } u32 home = HOME(hkey(KEYAT(q, kind), kind), mask); if (((j - home) & mask) >= ((j - (i & ~3u)) & mask)) { at = g; break; } } if (at != ~0u || room) break; }
     if (at == ~0u) break; u64 *t = SLOT(m, i), *q = SLOT(m, at); for (i64 a = 0; a < es; a++) t[a] = q[a]; i = at; }
   e = SLOT(m, i); for (i64 a = 0; a < es; a++) e[a] = 0; m->n--; }
 /* iteration: first occupied slot at or after i, or -1 */
@@ -410,7 +413,18 @@ HOT _Bool token1(int line, _Bool keep, u64 *s) { if (!ip) more();
   uz k = 0; for (;;) { u8 *p = ip; uz m = ie - ip; if (line) k += scan(p + k, m - k, 10); else while (k < m && !ws(p[k])) k++; if (k < m) break;
     if (!more()) { if (!k) return 0; if (k == IB) { align(); u64 q = hp; for (;;) { u8 *z = ip; uz a = 0, b = ie - ip; while (a < b && !(line ? z[a] == 10 : ws(z[a]))) a++; memcpy((u8 *)hp, z, a); hp += a; ip += a; if (a < b) break; if (!more()) break; } if (line && ip < ie) ip++; k = hp - q; align(); *s = MK(q, k); return 1; } break; } }
   u8 *p = ip; ip += k; if (line && ip < ie) ip++; if (line && k && p[k - 1] == 13) k--; if (keep) { u64 q = newstr(k); copy((u8 *)q, p, k); p = (u8 *)q; } *s = MK(p, k); return 1; }
-NI _Bool rt_word(_Bool keep, u64 *s) { return token1(0, keep, s); }
+NI static _Bool slowword(_Bool keep, u64 *s) { return token1(0, keep, s); }
+#if defined(WORDS) && defined(SIMD64)
+static u64 wt, wc; static u8 *wb = IS - 64, *ws0;                     /* edges left in this block, last byte belonged to a word, block, start of an unfinished word */
+HOT _Bool wout(u8 *p, u8 *e, _Bool keep, u64 *s) { u64 k = e - p; if (keep) { u64 q = newstr(k); copy((u8 *)q, p, k); p = (u8 *)q; } *s = MK(p, k); return 1; }
+NI static _Bool wordblock(_Bool keep, u64 *s) { if (!ip) ip = ie = IS; for (;;) { if (!ws0 && wt) { ws0 = wb + __builtin_ctzll(wt); wt &= wt - 1; } if (wt) { u8 *e = wb + __builtin_ctzll(wt), *p = ws0; wt &= wt - 1; ws0 = 0; return wout(p, e, keep, s); }
+    wb += 64; if (wb >= ie) { u64 k = ws0 ? ie - ws0 : 0; if (k > IB - 4096) { ip = ws0; ws0 = 0; slowword(keep, s); wb = ip - 64; wc = 0; return 1; } if (k) { memmove(IS, ws0, k); ws0 = IS; } long r = eof ? 0 : sys(READ, 0, (long)(IS + k), IB - k, 0, 0, 0);
+      if (r <= 0) { eof = 1; ie = IS + k; wb = ie; if (!k) return 0; ws0 = 0; wc = 0; return wout(IS, ie, keep, s); } wb = IS + k; ie = wb + r; }
+    v64 x = *(const v64 *)wb; u64 w = MASK64(x > 32); i64 left = ie - wb; wt = w ^ (w << 1 | wc); wc = w >> 63; if (left < 64) { u64 v = (1ULL << left) - 1; wt &= v; wc = w >> (left - 1) & 1; } } }
+INL _Bool rt_word(_Bool keep, u64 *s) { u64 t = wt, r = t & (t - 1); if (LIKELY(r != 0 && !ws0)) { wt = r & (r - 1); return wout(wb + __builtin_ctzll(t), wb + __builtin_ctzll(r), keep, s); } return wordblock(keep, s); }
+#else
+_Bool rt_word(_Bool keep, u64 *s) { return slowword(keep, s); }
+#endif
 NI _Bool rt_linetok(_Bool keep, u64 *s) { return token1(1, keep, s); }
 INL _Bool rt_token(int line, _Bool keep, u64 *s) { return line ? rt_linetok(keep, s) : rt_word(keep, s); }
 u64 rt_line(i64 line) { u64 s = 0; if (!rt_token(1, 1, &s)) { if (line) rt_trap(line << 4 | 6); return 0; } align(); return s; }

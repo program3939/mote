@@ -36,7 +36,7 @@ def build(src, out, cpu='native', triple=None, small=False, irout=None, path='.'
         open(d+'/p.ll', 'w').write(ir); lvl = '-Oz' if small else '-O3'; base = ['clang']+o.cflags+['-flto', '-ffreestanding', '-fno-builtin', '-nostdlib', '-fno-asynchronous-unwind-tables', '-fno-stack-protector', '-fno-strict-aliasing', '-w']
         c = base+[lvl, '-static', '-fuse-ld=lld', '-Wl,--omagic,--build-id=none,-z,nognustack,--gc-sections,--strip-all', '-Wl,--defsym=H=0', f'-Wl,--lto-O{2 if small else 3}']
         if asm: subprocess.run(['clang']+o.cflags+[lvl, '-w', '-S', d+'/p.ll', '-o', asm])
-        r = subprocess.run(c+[d+'/p.ll', runtime(base, (['-DHEAP'] if g.heap else [])+(['-DWINDOW'] if g.window else [])+(['-DBLOCK'] if any(f in g.decl for f in ('rt_nextint', 'rt_ints')) and not any(f in g.decl for f in ('rt_token', 'rt_tokens', 'rt_line', 'rt_input')) else [])+(['-DNUR=1ULL'] if stress else []), small), '-o', d+'/x'], capture_output=True, text=True)
+        r = subprocess.run(c+[d+'/p.ll', runtime(base, (['-DHEAP'] if g.heap else [])+(['-DWINDOW'] if g.window else [])+(['-DWORDS'] if g.onlywords else [])+(['-DBLOCK'] if any(f in g.decl for f in ('rt_nextint', 'rt_ints')) and not any(f in g.decl for f in ('rt_token', 'rt_tokens', 'rt_line', 'rt_input')) else [])+(['-DNUR=1ULL'] if stress else []), small), '-o', d+'/x'], capture_output=True, text=True)
         if r.returncode: raise Err('backend:\n'+r.stderr[:3000])
         strip_sections(d+'/x'); data = open(d+'/x', 'rb').read()
         if os.path.exists(out): os.unlink(out)

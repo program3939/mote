@@ -61,7 +61,7 @@ class Gen:
                 if i.hot:
                     for c in i.calls.values():
                         if not c.hot: c.hot = ch = True
-        s.hasreg = s.window = False
+        s.hasreg = s.window = False; st = {n.a[0] for i in insts for n in walk(i.f['body']) if n.k == 'var' and n.a[0] in ('lines', 'words', 'ints', 'input', 'line') and not s.isvar(i, n.a[0])}; s.onlywords = st == {'words'}
         for i in insts:
             for n in walk(i.f['body']):
                 if i is not s.inf.main and s.wantfreg(i): s.hasreg = True
@@ -140,7 +140,7 @@ class Gen:
             for f, x in s.inf.fields[c.n].items(): ps += s.ptrs(x, d[f])
             s.types[n] = [2, z, ps]
         elif c.k == 'M':
-            ps = []; o = 0
+            ps = []; o = 8*s.koff(c.a[0])
             for x in c.a: q, o = s.wptrs(x, o); ps += q
             s.types[n] = [4, o, ps]
         else: s.types[n] = [5 if c.k == 'X' else 3, s.st(c.a[0])[1], s.ptrs(c.a[0], 0)]
@@ -540,6 +540,8 @@ class Gen:
         if x: r = s.op(f'{"fptrunc" if c.k == "f" else "trunc"} {s.lt(c)} {r} to {t}')
         s.e(f'store {t} {r}, ptr {p}, align {4 if c.k == "T" else z}{s.ftag(e)}')
     def ftag(s, e): return s.tag(f'{s.ty(e.a[0]).n}.{e.a[1]}')
+    def kwords(s, c): return 3 if F(c).k == 'S' else s.words(c)                  # string keys carry their first 16 bytes
+    def koff(s, c): return 2 if F(c).k == 'S' else 0
     def words(s, c): c = F(c); return sum(s.words(x) for x in c.a) if c.k == 'T' else 1
     def storev(s, p, v, c, off=0):
         """map values: one 8 byte word per component"""
@@ -569,7 +571,7 @@ class Gen:
             vs = vs if len(vs) > 1 else [s.val(s.op(f'extractvalue {s.lt(vs[0].t)} {vs[0].r}, {j}'), F(vs[0].t).a[j]) for j in range(n)]; p = s.slot(f'[{n} x i64]')
             for j, v in enumerate(vs): s.e(f'store i64 {s.conv(v, C("i"))}, ptr {s.op(f"getelementptr i64, ptr {p}, i64 {j}")}')
             return s.op(f'ptrtoint ptr {p} to i64'), n+1, n+es
-        v = vs[0]; return (s.op(f'bitcast double {s.conv(v, kc)} to i64') if kc.k == 'f' else s.conv(v, C('i'))), int(kc.k == 'S'), 1+es
+        v = vs[0]; return (s.op(f'bitcast double {s.conv(v, kc)} to i64') if kc.k == 'f' else s.conv(v, C('i'))), int(kc.k == 'S'), s.kwords(kc)+es
     def stmt(s, x):
         k, a = x.k, x.a
         if k == 'set':
@@ -750,8 +752,8 @@ class Gen:
         if c.k == 'M':
             p = s.slot('i64'); s.e(f'store i64 0, ptr {p}'); H, B, NX, E = s.lab(), s.lab(), s.lab(), s.lab(); s.jmp(H); s.lbl(H); i, q = s.mapslot(v.r, c, s.op(f'load i64, ptr {p}')); s.br(s.op(f'icmp sge i64 {i}, 0'), B, E); s.lbl(B)
             def f(_, nx):
-                put(ns[0], s.loadv(q, c.a[0]) if F(c.a[0]).k != 'f' else V('f', s.op(f'load double, ptr {q}'), c.a[0]))
-                if len(ns) == 2: put(ns[1], s.loadv(q, c.a[1], s.words(c.a[0])))
+                put(ns[0], s.loadv(q, c.a[0], s.koff(c.a[0])) if F(c.a[0]).k != 'f' else V('f', s.op(f'load double, ptr {q}'), c.a[0]))
+                if len(ns) == 2: put(ns[1], s.loadv(q, c.a[1], s.kwords(c.a[0])))
                 inner(nx)
             step(f)(None, NX); s.jmp(NX); s.lbl(NX); s.e(f'store i64 {s.op(f"add i64 {i}, 1")}, ptr {p}'); s.jmp(H); s.lbl(E); return
         ec = F(c.a[0]); des = ec.k == 'T' and len(ns) > 1 and len(ec.a) == len(ns)
@@ -767,7 +769,7 @@ class Gen:
         step(lambda _, nx: (elem(i), inner(nx)))(None, NX); s.jmp(NX); s.lbl(NX); j = s.op(f'add nuw nsw i64 {i}, 1'); s.e(f'store i64 {j}, ptr {p}'); s.br(s.op(f'icmp ult i64 {j}, {s.hlen(v.r)}'), B, E, md); s.lbl(E)
     def mapslot(s, h, c, i):
         """(number, address) of the next used map slot from i on"""
-        es = s.words(c.a[0])+s.words(c.a[1]); kc = F(c.a[0]); j = s.call('i64', 'rt_mnext', f'i32 {h}', f'i64 {i}', f'i64 {len(kc.a)+1 if kc.k == "T" else int(kc.k == "S")}', f'i64 {es}'); return j, s.op(f'getelementptr i64, ptr {s.addr(s.hdr(h, 0))}, i64 {s.op(f"mul i64 {j}, {es}")}')
+        es = s.kwords(c.a[0])+s.words(c.a[1]); kc = F(c.a[0]); j = s.call('i64', 'rt_mnext', f'i32 {h}', f'i64 {i}', f'i64 {len(kc.a)+1 if kc.k == "T" else int(kc.k == "S")}', f'i64 {es}'); return j, s.op(f'getelementptr i64, ptr {s.addr(s.hdr(h, 0))}, i64 {s.op(f"mul i64 {j}, {es}")}')
     def eachslot(s, h, c, f):
         """f(running number, slot address) for every map entry"""
         p, k = s.slot('i64'), s.slot('i64'); s.e(f'store i64 0, ptr {p}'); s.e(f'store i64 0, ptr {k}'); H, B, E = s.lab(), s.lab(), s.lab(); s.jmp(H); s.lbl(H); i, q = s.mapslot(h, c, s.op(f'load i64, ptr {p}')); s.br(s.op(f'icmp sge i64 {i}, 0'), B, E); s.lbl(B)
@@ -902,7 +904,7 @@ class Gen:
                 s.sep(i, 10); s.forrange('0', w, '1', lambda j, nx: (s.sep(j, 32), s.fmt(s.loadp(s.at(s.hdr(v.r, 0), s.op(f'add i64 {s.op(f"mul i64 {i}, {w}")}, {j}'), c.a[0]), c.a[0]), '')))
             return s.forrange('0', s.hlen(v.r), '1', r)
         if c.k == 'M':
-            def f(i, q): s.sep(i, 10); s.fmt(s.loadv(q, c.a[0]), ''); s.call('void', 'rt_char', 'i32 32'); s.fmt(s.loadv(q, c.a[1], s.words(c.a[0])), '')
+            def f(i, q): s.sep(i, 10); s.fmt(s.loadv(q, c.a[0], s.koff(c.a[0])), ''); s.call('void', 'rt_char', 'i32 32'); s.fmt(s.loadv(q, c.a[1], s.kwords(c.a[0])), '')
             return s.eachslot(v.r, c, f)
         if c.k == 'R':
             for j, (n, x) in enumerate(s.inf.fields[c.n].items()):
@@ -1086,7 +1088,7 @@ class Gen:
         c = F(r.t)
         if c.k == 'M':
             if F(c.a[0]).k == 'T': k, kd, es = s.key(c, [e.a[1]])
-            else: k, kd, es = s.conv(l, C('i')) if l.k != 'f' else s.op(f'bitcast double {l.r} to i64'), int(l.k == 'S'), 1+s.words(c.a[1])
+            else: k, kd, es = s.conv(l, C('i')) if l.k != 'f' else s.op(f'bitcast double {l.r} to i64'), int(l.k == 'S'), s.kwords(c.a[0])+s.words(c.a[1])
             return V('b', s.call('i1', 'rt_mhas', f'i32 {r.r}', f'i64 {k}', f'i64 {kd}', f'i64 {es}'), C('i', 1))
         if c.k == 'S':
             if l.k in 'ib': l = V('S', s.call('i64', 'rt_chr', f'i64 {s.i64(l)}'), C('S'))
@@ -1311,10 +1313,10 @@ class Gen:
             ec = F(t.a[0]); n = s.hlen(v[0].r); h = s.call('i32', 'rt_list', f'i64 {n}', f'i64 {s.st(ec)[1]}'); s.forrange('0', n, '1', lambda i, nx: s.storep(s.at(s.hdr(h, 0), i, ec), s.loadp(s.at(s.hdr(v[0].r, 0), s.op(f'sub i64 {s.op(f"sub i64 {n}, 1")}, {i}'), ec), ec), ec)); return V('h', h, t)
         if f == 'copy':
             c = F(v[0].t)
-            if c.k == 'M': return V('h', s.call('i32', 'rt_mcopy', f'i32 {v[0].r}', f'i64 {s.words(c.a[0])+s.words(c.a[1])}'), t)
+            if c.k == 'M': return V('h', s.call('i32', 'rt_mcopy', f'i32 {v[0].r}', f'i64 {s.kwords(c.a[0])+s.words(c.a[1])}'), t)
             return V('h', s.call('i32', 'rt_sub', f'i32 {v[0].r}', 'i64 0', f'i64 {1 << 62}', f'i64 {s.st(c.a[0])[1]}', 'i64 0'), t)
         if f in ('keys', 'vals'):
-            c = F(v[0].t); ec = F(t.a[0]); n = s.mlen(v[0].r); h = s.call('i32', 'rt_list', f'i64 {n}', f'i64 {s.st(ec)[1]}'); off = 0 if f == 'keys' else s.words(c.a[0])
+            c = F(v[0].t); ec = F(t.a[0]); n = s.mlen(v[0].r); h = s.call('i32', 'rt_list', f'i64 {n}', f'i64 {s.st(ec)[1]}'); off = s.koff(c.a[0]) if f == 'keys' else s.kwords(c.a[0])
             s.eachslot(v[0].r, c, lambda i, q: s.storep(s.at(s.hdr(h, 0), i, ec), s.loadv(q, c.a[f == 'vals'], off), ec)); return V('h', h, t)
         if f == 'put': s.write([(args[0], '')]) if args[0].k not in ('fmt', 'str') else s.write(args[0].a[0] if args[0].k == 'fmt' else [args[0].a[0]]); return VOID
         if f == 'read': return S1(s.call('i64', 'rt_read', f'i64 {v[0].r}', ln))
