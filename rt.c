@@ -141,7 +141,8 @@ NI void rt_enter(Reg *s) { *s = (Reg){rt_rm, rt_pin1, pinacc, rsb, rthr, plb}; r
 NI void rt_leave(Reg *s) { u64 o = s->rm, p = rt_pin1 < pinacc ? rt_pin1 : pinacc; rt_rm = o; rthr = s->thr; plb = s->plb; rdepth--; if (!o) { rt_r0 = rt_pin1 = pinacc = ~0ULL; rsn = rsb = pln = plb = 0; return; }
   u64 j = rsb; for (u64 i = rsb; i < rsn; i++) if ((u64)rs[i].o << 3 < o) rs[j++] = rs[i]; rsn = j; rsb = s->rsb; pinacc = s->acc; if (p >= o) p = ~0ULL; rt_pin1 = p < s->pin ? p : s->pin; }
 static struct { u64 end, lim; } ap[4]; static u32 apn;                                                        /* strings being appended to: end of text, end of reserved space */
-NI static int iterslow(void) { if (rt_pin1 >= rt_rm && rsn == rsb) { u64 k = plb; for (u64 i = plb; i < pln; i++) { u32 *h = (u32 *)A(pl[i].o); if ((u64)pl[i].o << 3 < rt_rm) { if (~pl[i].b) pl[k++] = pl[i]; } else if (h[0] == pl[i].b) pfree((u64)h[0] << 3, (u64)h[2] * h[3]); } pln = plb = k; for (int i = 0; i < 4; i++) ap[i].end = 0; hiwater(); hp = rt_rm; return 0; } return hp - rt_rm > rthr; }
+NI static int iterslow(void) { if (rt_pin1 >= rt_rm && rsn == rsb) { u64 k = plb; for (u64 i = plb; i < pln; i++) { u32 *h = (u32 *)A(pl[i].o); if ((u64)pl[i].o << 3 < rt_rm) { if (~pl[i].b) pl[k++] = pl[i]; } else if (h[0] == pl[i].b) pfree((u64)h[0] << 3, (u64)h[2] * h[3]); } pln = plb = k; for (int i = 0; i < 4; i++) if (ap[i].lim > rt_rm) ap[i].end = 0;                                      /* reserves inside the region are gone, older ones stay */
+  hiwater(); hp = rt_rm; return 0; } return hp - rt_rm > rthr; }
 /* end of an iteration: 1 = the compiler shall run a collection with the region's live variables */
 INL _Bool rt_iter(void) { if (__builtin_expect(rt_pin1 >= rt_rm && rsn == rsb && pln == plb, 1)) { hiwater(); hp = rt_rm; return 0; } return iterslow(); }
 _Bool rt_big(void) { return hp - rt_rm > rthr; }
@@ -165,7 +166,8 @@ NI void rt_cend(void) { u64 rn = rsn - rsb, hm = rn < 2 ? 1 : (2ULL << (64 - __b
   for (u64 i = rsb; i < rsn; i++) { u32 o = rs[i].o; if (YOUNG((u64)o << 3)) continue; u64 j = o * 0x9E3779B1u & hm; while (hs[j] && hs[j] != o) j = (j + 1) & hm; if (hs[j]) continue; hs[j] = o; gobj((u64)o << 3, rs[i].t); }
   while (wn) { wn--; Rem r = wl[wn]; gobj(((u64)r.o << 3) + gdelta, r.t); }
   u64 k = plb; for (u64 i = plb; i < pln; i++) { u64 a = (u64)pl[i].o << 3; if (YOUNG(a)) { u64 j = (a - rt_rm) >> 3; if (gmark[j >> 6] >> (j & 63) & 1) { pl[k++] = (Own){*(u32 *)a, pl[i].b}; } else { u32 *h = (u32 *)a; if (h[0] == pl[i].b) pfree((u64)h[0] << 3, (u64)h[2] * h[3]); } } else pl[k++] = pl[i]; } pln = k;
-  u64 n = gto - rt_rm; memmove((u8 *)rt_rm, (u8 *)rt_rm + gdelta, n); if (gto + gdelta > hw) hw = gto + gdelta; hp = gto; rthr = 3 * n + gscan + NUR; for (int i = 0; i < 4; i++) ap[i].end = 0;
+  u64 n = gto - rt_rm; memmove((u8 *)rt_rm, (u8 *)rt_rm + gdelta, n); if (gto + gdelta > hw) hw = gto + gdelta; hp = gto; rthr = 3 * n + gscan + NUR; for (int i = 0; i < 4; i++) if (ap[i].lim > rt_rm) ap[i].end = 0;                                      /* reserves inside the region are gone, older ones stay */
+ 
   if (rsn > rsb) { rt_rm = hp; if (rt_pin1 < pinacc) pinacc = rt_pin1; rt_pin1 = ~0ULL; rsb = rsn; plb = pln; if (rdepth == 1) { rt_r0 = hp; rsn = rsb = 0; pln = plb = 0; } } }          /* survivors of the outermost region are permanent from now on */
 
 /* ---- 64 bytes at once: bit i set when byte i satisfies the test */
@@ -254,11 +256,21 @@ COLD static double exactd(u64 m, int e10) {                            /* m * 10
   u64 q = 0; int k = a.n * 32 - __builtin_clz(a.d[a.n - 1]) - (b.n * 32 - __builtin_clz(b.d[b.n - 1])); if (k < 0) k = 0; bshl(&b, k); for (; k >= 0; k--) { q <<= 1; if (bcmp3(&a, &b) >= 0) { bsub(&a, &b); q |= 1; } for (int i = 0; i < b.n; i++) b.d[i] = b.d[i] >> 1 | (i + 1 < b.n ? b.d[i + 1] << 31 : 0); while (b.n && !b.d[b.n - 1]) b.n--; }
   int x = -s, l = 64 - __builtin_clzll(q | 1), drop = l - 53; if (x + drop < -1074) drop = -1074 - x; if (drop > 0) { u64 r = q & ((1ULL << drop) - 1), hlf = 1ULL << (drop - 1); q >>= drop; x += drop; if (r > hlf || r == hlf && (a.n || q & 1)) q++; }
   double r = (double)q; while (x > 1000) r *= 0x1p1000, x -= 1000; if (x < -1000) { r *= 0x1p-52; x += 52; union { u64 u; double d; } t = {(u64)(x + 1074) < 52 ? 1ULL << (x + 1074) : (u64)(x + 1023) << 52}; return q * t.d * (x < -1022 ? 0x1p-52 : 0x1p-52); } union { u64 u; double d; } t = {(u64)(x + 1023) << 52}; return r * t.d; }
+static const u64 t10[20] = {1ULL, 10ULL, 100ULL, 1000ULL, 10000ULL, 100000ULL, 1000000ULL, 10000000ULL, 100000000ULL, 1000000000ULL, 10000000000ULL, 100000000000ULL, 1000000000000ULL, 10000000000000ULL, 100000000000000ULL, 1000000000000000ULL, 10000000000000000ULL, 100000000000000000ULL, 1000000000000000000ULL, 10000000000000000000ULL};
+/* m / 10^k for up to 19 digits, correctly rounded: 64 bit quotient plus the information whether anything is left */
+static double quot(u64 m, int k) {
+#if defined(__x86_64__)
+  int a = __builtin_clzll(m), b = __builtin_clzll(t10[k]); u64 x = m << a, d = t10[k] << b, q, r; __asm__("divq %4" : "=a"(q), "=d"(r) : "a"(x << 63), "d"(x >> 1), "r"(d) : "cc");
+  int l = 11 - __builtin_clzll(q), e = b - a - 63; u64 lowb = q & ((1ULL << l) - 1), h = 1ULL << (l - 1); q >>= l; if (lowb > h || lowb == h && (r || q & 1)) q++; union { u64 u; double d; } t = {(u64)(e + l + 1023) << 52}; return (double)q * t.d;
+#else
+  return exactd(m, -k);
+#endif
+}
 double rt_float(u64 s, i64 line) { s = rt_trim(s); u8 *p = SP(s), *e = p + SN(s); int neg = p < e && *p == '-', nd = 0, ex = 0, any = 0; if (p < e && (*p == '-' || *p == '+')) p++; u64 m = 0;
   for (; p < e && (u8)(*p - '0') < 10; p++) { any = 1; if (nd < 19) { m = m * 10 + *p - '0'; nd += m != 0; } else ex++; }
   if (p < e && *p == '.') for (p++; p < e && (u8)(*p - '0') < 10; p++) { any = 1; if (nd < 19) { m = m * 10 + *p - '0'; nd += m != 0; ex--; } }
   if (!any) goto bad; if (p < e && (*p | 32) == 'e') { p++; int n = p < e && *p == '-', x = 0; if (p < e && (*p == '-' || *p == '+')) p++; if (p == e) goto bad; for (; p < e && (u8)(*p - '0') < 10; p++) if (x < 9999) x = x * 10 + *p - '0'; ex += n ? -x : x; }
-  if (p != e) goto bad; double r; if (m < 1ULL << 53 && ex >= -22 && ex <= 22) r = ex < 0 ? (double)m / p10[-ex] : (double)m * p10[ex]; else r = exactd(m, ex); return neg ? -r : r;
+  if (p != e) goto bad; double r; if (m < 1ULL << 53 && ex >= -22 && ex <= 22) r = ex < 0 ? (double)m / p10[-ex] : (double)m * p10[ex]; else r = m && ex < 0 && ex >= -19 ? quot(m, -ex) : exactd(m, ex); return neg ? -r : r;
 bad: rt_trap(line << 4 | 1); }
 
 /* ---- floats to text: shortest digits that read back exactly */
@@ -272,10 +284,15 @@ COLD static int slowdigits(double x, u8 *o, int *dexp) {               /* 17 exa
     u64 best = q; int bk = k; for (u64 t = 10; t <= q; t *= 10) { u64 v = q / t, up = q % t * 2 >= t; int e2 = k; for (u64 z = t; z > 1; z /= 10) e2++; if (exactd(v + up, e2) == x) best = v + up; else if (exactd(v + !up, e2) == x) best = v + !up; else break; bk = e2; }
     q = best; k = bk;
     while (q % 10 == 0) q /= 10, k++; *dexp = k; u8 *p = digits(o + 24, q); int n = o + 24 - p; memmove(o, p, n); return n; } }
+/* shortest digits for ordinary magnitudes with exact 128 bit integers; 0 = not applicable */
+static int middigits(double x, u8 *o, int *dexp) { u64 u = dbits(x), m = (u & ((1ULL << 52) - 1)) | 1ULL << 52; int sh = 1075 - (int)(u >> 52), k = 16; if (x < 1e-2 || x >= 1e15 || m == 1ULL << 52) return 0; while (k > 0 && x >= p10[17 - k]) k--; if (x < 1) { k = 17; if (x < 0.1) k = 18; }
+  __uint128_t n = (__uint128_t)m * t10[k], half = (__uint128_t)1 << (sh - 1), rest = n & (((__uint128_t)1 << sh) - 1); u64 f = (u64)(n >> sh), best = f + (rest > half || rest == half && f & 1); __uint128_t two = n << 1;
+  for (u64 t = 10; t <= f; t *= 10) { u64 lo = f / t * t, r = f - lo; int up = r > t / 2 || r == t / 2 && (rest || lo / t & 1), ok = 0; for (int i = 0; i < 2 && !ok; i++, up = !up) { u64 v = lo + (up ? t : 0); __uint128_t w2 = (__uint128_t)v << (sh + 1), d = w2 > two ? w2 - two : two - w2; if (d < t10[k]) best = v, ok = 1; } if (!ok) break; }
+  int e = -k; while (best % 10 == 0) best /= 10, e++; u8 *p = digits(o + 24, best); int c = o + 24 - p; memmove(o, p, c); *dexp = e; return c; }
 void rt_flt(double x) { if (__builtin_expect(x - x != 0, 0)) { special(x); return; } room(400); if (dbits(x) >> 63) { *w++ = '-'; x = -x; }
   if (x < 1e15) { u64 i = (u64)x; if ((double)i == x) { rt_num(i); return; }                        /* few decimals: exact integer test */
-    for (int k = 1; k <= 17; k++) { double y = x * p10[k]; if (y > 9e15) break; u64 r = (u64)(y + 0.5); if ((double)r / p10[k] == x) { u8 b[24], *e = b + 24, *p = digits(e, r); int n = e - p; if (n <= k) { *w++ = '0'; *w++ = '.'; for (int j = n; j < k; j++) *w++ = '0'; copy(w, p, n); w += n; } else { copy(w, p, n - k); w += n - k; *w++ = '.'; copy(w, e - k, k); w += k; } return; } } }
-  u8 b[32]; int e, n = slowdigits(x, b, &e); if (e >= 0) { copy(w, b, n); w += n; while (e--) *w++ = '0'; return; } int pt = n + e; if (pt <= 0) { *w++ = '0'; *w++ = '.'; while (pt++ < 0) *w++ = '0'; copy(w, b, n); w += n; return; } copy(w, b, pt); w += pt; *w++ = '.'; copy(w, b + pt, n - pt); w += n - pt; }
+    for (int k = 1; k <= 17; k++) { double y = x * p10[k]; if (y >= 1e15) break; u64 r = (u64)(y + 0.5); if ((double)r / p10[k] == x) { u8 b[24], *e = b + 24, *p = digits(e, r); int n = e - p; if (n <= k) { *w++ = '0'; *w++ = '.'; for (int j = n; j < k; j++) *w++ = '0'; copy(w, p, n); w += n; } else { copy(w, p, n - k); w += n - k; *w++ = '.'; copy(w, e - k, k); w += k; } return; } } }
+  u8 b[32]; int e, n = middigits(x, b, &e); if (!n) n = slowdigits(x, b, &e); if (e >= 0) { copy(w, b, n); w += n; while (e--) *w++ = '0'; return; } int pt = n + e; if (pt <= 0) { *w++ = '0'; *w++ = '.'; while (pt++ < 0) *w++ = '0'; copy(w, b, n); w += n; return; } copy(w, b, pt); w += pt; *w++ = '.'; copy(w, b + pt, n - pt); w += n - pt; }
 COLD static void fixbig(double x, int p) {                             /* exact fixed notation for huge values or halfway cases */
   u64 u = dbits(x), m = u & ((1ULL << 52) - 1); int e = u >> 52 & 2047; if (e) m |= 1ULL << 52; else e = 1; e -= 1075; Big a = {2, {m, m >> 32}}; while (a.n && !a.d[a.n - 1]) a.n--; bpow(&a, p); if (e > 0) bshl(&a, e);
   else { int s = -e, q = s >> 5, r = s & 31, half = 0, rest = 0; if (s) { int h = s - 1; if (h >> 5 < a.n) { half = a.d[h >> 5] >> (h & 31) & 1; rest = (a.d[h >> 5] & ((1u << (h & 31)) - 1)) != 0; for (int i = 0; i < h >> 5; i++) rest |= a.d[i] != 0; } }

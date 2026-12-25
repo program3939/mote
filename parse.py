@@ -166,7 +166,7 @@ class Parser:
                 if n in s.used: return None
                 s.used.add(n); f = next((q for q in (os.path.join(s.path, n+'.mo'), os.path.join(os.path.dirname(os.path.realpath(__file__)), 'lib', n+'.mo')) if os.path.exists(q)), None)
                 if not f: s.err(f'module {n} not found')
-                p = Parser(open(f, encoding='utf-8', errors='surrogateescape').read(), s.path, s); r = p.program(); s.fnames |= p.fnames; return r
+                p = Parser(open(f, encoding='utf-8', errors='surrogateescape').read(), s.path, s); r = p.program(); s.fnames |= p.fnames; s.assigned |= p.assigned; return r
             if v == 'struct':
                 s.p += 1; n = s.ident(); f = []
                 while s.isid(): f.append(s.ident()); s.eat(',')

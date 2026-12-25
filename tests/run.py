@@ -206,7 +206,7 @@ big = random.Random(3); nums = [big.randrange(-10**12, 10**12) for _ in range(30
 lw = ['w%d' % big.randrange(400) for _ in range(5000)]
 from collections import Counter
 cn = Counter(lw); top = sorted(cn, key=lambda k: (-cn[k], k))[:5]; t('c={}\nfor w in words: c[w]+=1\nfor w in (sort k in c: (-c[k],k))[:5]: "{w} {c[w]}"', '\n'.join(f'{w} {cn[w]}' for w in top), ' '.join(lw)); t('c={}\nfor w in words: c[w]+=1\nk=sort k in c: (-c[k],k)\nk[:5]', ' '.join(top), '\n'.join(lw))
-CFG = {'native': {}, 'small': dict(small=True), 'sse2': dict(cpu='x86-64'), 'stress': dict(stress=True)}
+CFG = {'native': {}, 'small': dict(small=True), 'sse2': dict(cpu='x86-64'), 'stress': dict(stress=True), 'avx2': dict(cpu='x86-64-v3')}
 def job(j):
     (src, want, inp, args), sel = j; res = {}; d = tempfile.mkdtemp()
     for c, o in CFG.items():
