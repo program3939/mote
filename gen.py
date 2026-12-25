@@ -1534,6 +1534,12 @@ class Gen:
         return s.permuted(v.r, keys, n, t)
 
     # ------------------------------------------------------------ calls
+    nmath = 0
+    def maths(s, f, *v):
+        """call of a mathematical function; the first few places get the code itself, which saves the call and lets the loop around it overlap"""
+        r = s.call('double', f'rt_{f}', *[f'double {x}' for x in v])
+        if f in ('exp', 'log', 'sin', 'cos') and not s.o.small and s.nmath < 8 and (s.i.hot or s.i.loops): s.nmath += 1; s.out[-1] += ' alwaysinline'
+        return r
     def fcall(s, e):
         f, args = e.a; t = s.ty(e); I = C('i', 63); SC = C('S')
         if args and s.isdir(args[0]) and id(e) not in s.i.calls:
@@ -1575,7 +1581,7 @@ class Gen:
         if f == 'abs': return V('f', s.call('double', 'llvm.fabs.f64', f'double {v[0].r}'), fd) if v[0].k == 'f' else V('i', s.op(f'call i64 @llvm.abs.i64(i64 {s.i64(v[0])}, i1 false)') if [s.decl.setdefault('abs', 'declare i64 @llvm.abs.i64(i64, i1)')] else '', I)
         if f == 'ones': return V('i', s.call('i64', 'llvm.ctpop.i64', f'i64 {s.i64(v[0])}'), C('i', 8))
         if f == 'sqrt': return V('f', s.call('double', 'llvm.sqrt.f64', f'double {s.conv(v[0], fd)}'), fd)
-        if f in ('exp', 'log', 'sin', 'cos', 'tan', 'atan', 'atan2', 'pow'): return V('f', s.call('double', f'rt_{f}', *[f'double {s.conv(x, fd)}' for x in v]), fd)
+        if f in ('exp', 'log', 'sin', 'cos', 'tan', 'atan', 'atan2', 'pow'): return V('f', s.maths(f, *[s.conv(x, fd) for x in v]), fd)
         if f == 'pop':
             h = v[0]; c = F(h.t); ec = F(c.a[0]); n = s.hlen(h.r); s.guard(s.op(f'icmp ne i64 {n}, 0'), e, 4)
             if len(v) > 1:

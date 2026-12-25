@@ -46,7 +46,7 @@ def build(src, out, cpu='native', triple=None, small=False, irout=None, path='.'
 def runtime(base, defs, small):
     """runtime library as LLVM bitcode, optimised for size (its hot loops are written out by hand); compiled once per configuration"""
     import hashlib
-    src = open(HERE+'/rt.c', 'rb').read(); c = base+defs+['-Oz' if small else '-Os']; f = os.path.join(tempfile.gettempdir(), 'mote-rt-'+hashlib.sha1(src+repr(c).encode()).hexdigest()[:20]+'.o')
+    src = open(HERE+'/rt.c', 'rb').read(); c = base+defs+['-Oz' if small else '-O2']; f = os.path.join(tempfile.gettempdir(), 'mote-rt-'+hashlib.sha1(src+repr(c).encode()).hexdigest()[:20]+'.o')
     if not os.path.exists(f):
         import threading; t = f'{f}.{os.getpid()}.{threading.get_ident()}'; r = subprocess.run(c+['-c', HERE+'/rt.c', '-o', t], capture_output=True, text=True)
         if r.returncode: raise Err('runtime:\n'+r.stderr[:3000])
