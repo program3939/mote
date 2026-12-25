@@ -236,6 +236,11 @@ t('a=[1,2,3]\na=[i<3: i?a[i-1]:9]\na\n', '9 1 2', '')
 t('g(n)=\n u=[i<n: i<2?1:u[i-1]+u[i-2]]\n u[-1]\ng 5\ng 30\n', '5\n832040', '')
 t('n=len args\nd=[i<n,j<n: i*j?d[i-1,j]+1:0]\nd[-1,-1]\n', 'error in line 3: index out of range', '')
 t('s=[i<6: "{i}"+(i?s[i-1]:"")]\ns[-1]\n', '543210', '')
+# index checks moved into loop bounds: early exits, growing lists, strides
+t('n=len args+3\na=[i<n: (i+1)%3]\nx=0\nfor i<100:\n x+=a[i]\n if a[i]==0: break\nx\nf(b)=\n for i<100:\n  if b[i]==0: return i\n -1\nf a\ny=0\nfor i<100:\n if a[i]==0:\n  y=i\n  break\n y+=1\ny\nz=0\nfor i in 0..n by 2: z+=a[i]\nz\n', '3\n2\n2\n1')
+t('a=[1]\nfor i<10:\n x=a[i]\n a.push(x+1)\nlen a,a[-1]\ngrow(q,v)=\n q.push(v)\nb=[5]\nfor i<4:\n y=b[i]\n grow(b,y*2)\nb\no=[0,0,0]\nfor i<5: o[i]=i\n', '11 11\n5 10 20 40 80\nerror in line 14: index out of range')
+t('a=[1,2,3,4,5]\nfor i in 0..7 by 3: a[i+1]=9\na\n', 'error in line 2: index out of range')
+t('a=[1,2,3,4,5]\nfor i in 0..5 by 3: a[i+1]=9\na\nfor i in 0..5 by 2,a[i]: a[i]\nfor i in -1..3:\n a[i]\n', '1 9 3 4 9\n1\n3\n9\nerror in line 6: index out of range')
 CFG = {'native': {}, 'small': dict(small=True), 'sse2': dict(cpu='x86-64'), 'stress': dict(stress=True), 'avx2': dict(cpu='x86-64-v3')}
 def job(j):
     (src, want, inp, args), sel = j; res = {}; d = tempfile.mkdtemp()

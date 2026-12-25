@@ -375,12 +375,17 @@ HOT u64 find(u32 h, u64 k, i64 kind, i64 es) { return kind == 0 && es == 2 ? get
 /* address of the value, or of zeros */
 INL u64 rt_mget(u32 h, u64 k, i64 kind, i64 es) { u64 e = find(h, k, kind, es); return e ? e : (u64)none; }
 INL _Bool rt_mhas(u32 h, u64 k, i64 kind, i64 es) { return find(h, k, kind, es) != 0; }
-void rt_mdel(u32 h, u64 k, i64 kind, i64 es) { M *m = MH(h); if (!m->n) return; u64 *e; if (ZERO(k)) { if (m->n & Z0) { e = SLOT(m, m->mask + 1); for (i64 a = 0; a < es; a++) e[a] = 0; m->n -= Z0 + 1; } return; } e = mfind(m, k, hkey(k, kind), kind, es); if (!e) return;
+HOT int hasroom(const u64 *e, int kind, u64 es) { if (kind == 0) return geq(e, 0, es) != 0; int f = 0; G4(f |= isz(e, kind);) return f; }
+HOT void del_(u32 h, u64 k, int kind, u64 es) { M *m = MH(h); if (!m->n) return; u64 *e; if (ZERO(k)) { if (m->n & Z0) { e = SLOT(m, m->mask + 1); for (u64 a = 0; a < es; a++) e[a] = 0; m->n -= Z0 + 1; } return; } e = mfind(m, k, hkey(k, kind), kind, es); if (!e) return;
   u32 mask = m->mask, i = ((u8 *)e - A(m->d)) / (es * 8);
-  for (u32 j = i & ~3u;;) { int full = 1; for (u32 g = i & ~3u; g < (i & ~3u) + 4; g++) full &= !isz(SLOT(m, g), kind); if (!full) break;                /* no key was pushed past a group with room */
+  for (u32 j;;) { if (LIKELY(hasroom(SLOT(m, i & ~3u), kind, es))) break;                /* no key was pushed past a group with room */
     u32 at = ~0u; for (j = ((i & ~3u) + 4) & mask;; j = (j + 4) & mask) { int room = 0; for (u32 g = j; g < j + 4; g++) { u64 *q = SLOT(m, g); if (isz(q, kind)) { room = 1; continue; } u32 home = HOME(hkey(KEYAT(q, kind), kind), mask); if (((j - home) & mask) >= ((j - (i & ~3u)) & mask)) { at = g; break; } } if (at != ~0u || room) break; }
-    if (at == ~0u) break; u64 *t = SLOT(m, i), *q = SLOT(m, at); for (i64 a = 0; a < es; a++) t[a] = q[a]; i = at; }
-  e = SLOT(m, i); for (i64 a = 0; a < es; a++) e[a] = 0; m->n--; }
+    if (at == ~0u) break; u64 *t = SLOT(m, i), *q = SLOT(m, at); for (u64 a = 0; a < es; a++) t[a] = q[a]; i = at; }
+  e = SLOT(m, i); for (u64 a = 0; a < es; a++) e[a] = 0; m->n--; }
+NI static void del_i(u32 h, u64 k) { del_(h, k, 0, 2); }
+NI static void del_s(u32 h, u64 k) { del_(h, k, 1, 4); }
+NI static void del_g(u32 h, u64 k, int kind, u64 es) { del_(h, k, kind, es); }
+INL void rt_mdel(u32 h, u64 k, i64 kind, i64 es) { if (kind == 0 && es == 2) del_i(h, k); else if (kind == 1 && es == 4) del_s(h, k); else del_g(h, k, kind, es); }
 /* iteration: first occupied slot at or after i, or -1 */
 i64 rt_mnext(u32 h, i64 i, i64 kind, i64 es) { M *m = MH(h); if (!m->d) return -1; for (; i <= m->mask; i++) if (!isz(SLOT(m, i), kind)) return i; return i == (i64)m->mask + 1 && m->n & Z0 ? i : -1; }
 void rt_mclear(u32 h) { M *m = MH(h); m->n = 0; if (m->d) memset(A(m->d), 0, ((u64)m->mask + 2) * m->z); }

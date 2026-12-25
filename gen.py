@@ -684,7 +684,7 @@ class Gen:
         """counted loop over i64 operands; body(index, next_label)"""
         p = s.slot('i64'); B, NX, E = s.lab(), s.lab(), s.lab(); s.e(f'store i64 {lo}, ptr {p}'); cc = 'sgt' if down else 'slt'
         if (s.nokern or s.coldnest) and not md: md = s.coldloop()
-        s.br(s.op(f'icmp {cc} i64 {lo}, {hi}'), B, E); s.lbl(B); i = s.op(f'load i64, ptr {p}'); body(i, NX); s.jmp(NX); s.lbl(NX); j = s.op(f'add nsw i64 {s.op(f"load i64, ptr {p}")}, {st}'); s.e(f'store i64 {j}, ptr {p}'); s.br(s.op(f'icmp {cc} i64 {j}, {hi}'), B, E, md); s.lbl(E)
+        s.br(s.op(f'icmp {cc} i64 {lo}, {hi}'), B, E); s.lbl(B); i = s.op(f'load i64, ptr {p}'); body(i, NX); s.jmp(NX); s.lbl(NX); j = s.op(f'add nsw i64 {s.op(f"load i64, ptr {p}")}, {st}'); s.e(f'store i64 {j}, ptr {p}'); s.br(s.op(f'icmp {cc} i64 {j}, {hi}'), B, E, md); s.lbl(E); return p
     def coldloop(s):
         """loops of a fallback path: small code, no vectors"""
         a = len(s.md); s.md += [f'!{a} = distinct !{{!{a}, !{a+1}, !{a+2}}}', f'!{a+1} = !{{!"llvm.loop.unroll.disable"}}', f'!{a+2} = !{{!"llvm.loop.vectorize.enable", i1 false}}']; return f', !llvm.loop !{a}'
@@ -728,13 +728,17 @@ class Gen:
             T = s.i64(s.ex(st)) if st else '1'
             if st and not dn and st.k != 'num': s.guard(s.op(f'icmp sgt i64 {T}, 0'), g, 3)
             if region and first: s.open(region)
-            if n not in asg and (st is None or st.k == 'num' and st.a[0] == 1): s.presafe(n, g, L, H, rest, bnode, asg)
+            lim = s.presafe(n, g, L, H, rest, bnode, asg) if n not in asg and not dn else []; H2 = H
+            for a, m, ln, e in lim: H2 = s.call('i64', 'llvm.smin.i64', f'i64 {H2}', f'i64 {s.op(f"sub i64 {ln}, {m}") if m else ln}')
             def f(i, nx):
                 put(n, V('i', i, s.vcell(n)))
                 if idx is not None: idx.append(i if L == '0' and T == '1' else s.op(f'sdiv i64 {s.op(f"sub i64 {i}, {L}")}, {T}'))
                 inner(nx)
                 if idx is not None: idx.pop()
-            s.forrange(L, H, T, step(f), md if not any(q.k != 'if' for q in rest) else '', dn)
+            p = s.forrange(L, H2, T, step(f), md if not any(q.k != 'if' for q in rest) else '', dn)
+            if lim:                                               # ended before its real end: the next index is the invalid one
+                i = s.op(f'load i64, ptr {p}'); end = s.op(f'icmp sge i64 {i}, {H}')
+                for a, m, ln, e in lim: s.guard(s.op(f'or i1 {end}, {s.op(f"icmp slt i64 {s.op(f"add i64 {i}, {m}")}, {ln}")}'), e, 0)
         else: s.each(g, step, put, inner, md if not any(q.k != 'if' for q in rest) else '', region if first else None)
         s.bind = {k: v for k, v in sb.items() if k not in asg}; s.safe = sf
     def each(s, g, step, put, inner, md, region):
@@ -784,9 +788,19 @@ class Gen:
         p, k = s.slot('i64'), s.slot('i64'); s.e(f'store i64 0, ptr {p}'); s.e(f'store i64 0, ptr {k}'); H, B, E = s.lab(), s.lab(), s.lab(); s.jmp(H); s.lbl(H); i, q = s.mapslot(h, c, s.op(f'load i64, ptr {p}')); s.br(s.op(f'icmp sge i64 {i}, 0'), B, E); s.lbl(B)
         n = s.op(f'load i64, ptr {k}'); f(n, q); s.e(f'store i64 {s.op(f"add i64 {i}, 1")}, ptr {p}'); s.e(f'store i64 {s.op(f"add i64 {n}, 1")}, ptr {k}'); s.jmp(H); s.lbl(E)
     def mlen(s, h): return s.op(f'zext i32 {s.op(f"and i32 {s.hdr(h, 1)}, 2147483647")} to i64')
+    def growing(s, i, x, seen=None):
+        """types of lists that code x may make longer, including the functions it calls"""
+        seen = set() if seen is None else seen; r = set()
+        for q in walk(x):
+            if q.k == 'aug' and q.a[1] == '+' and F(i.ty.get(id(q.a[0]))).k == 'L': r.add(show(i.ty.get(id(q.a[0]))))
+            elif q.k == 'call' and id(q) in i.calls:
+                c = i.calls[id(q)]
+                if id(c) not in seen: seen.add(id(c)); r |= s.growing(c, c.f['body'], seen)
+            elif q.k == 'call' and q.a[0] in ('push', 'insert', 'resize'): r.add(show(i.ty.get(id(q.a[1][0]))))
+        return r
     def presafe(s, n, g, L, H, rest, body, asg):
-        """index checks for a[n+c] that every iteration performs are done once in front of the loop (errors may be reported early)"""
-        found = {}
+        """index checks for a[n+c] that every iteration performs become part of the loop bound.  Returns (array, largest offset, length, expression)"""
+        found = {}; lim = []
         def scan(e):
             """visit unconditionally evaluated expressions"""
             if isinstance(e, (list, tuple)):
@@ -812,17 +826,22 @@ class Gen:
                     continue
                 if isinstance(st, N) and st.k in ('break', 'continue', 'return'): break
                 scan(st.a if st.k in ('set', 'aug', 'expr') else st)
+        elif rest[0].k == 'if': scan(rest[0].a[0])
+        elif rest[0].k == 'rng': scan([q for q in rest[0].a[1:4] if q is not None])
         own = g.a[2]                                             # x<len a, or range inferred from a
         if g.a[1].k == 'num' and g.a[1].a[0] >= 0 and not g.a[4]:
             if own.k == 'dim' and own.a[0].k == 'var' and own.a[0].a[0] not in asg and (s.ty(own.a[0]).k == 'X' or not s.inf.shrinks): s.safe.add((own.a[0].a[0], own.a[1], n, 0))
             if own.k == 'call' and own.a[0] == 'len' and own.a[1][0].k == 'var' and own.a[1][0].a[0] not in asg and s.ty(own.a[1][0]).k == 'L' and not s.inf.shrinks: s.safe.add((own.a[1][0].a[0], 0, n, 0))
+        grow = s.growing(s.i, [rest, body]) if found else ()
         for (a, d), os in found.items():
+            if grow and s.dir.get(s.vkey(s.i, a)) is None and show(s.ty(next(iter(os.values()))[0].a[0])) in grow: continue
             os = {o: e for o, e in os.items() if (a, d, n, o) not in s.safe}
             if not os: continue
             dk = s.dir.get(s.vkey(s.i, a)); v = s.getvar(a) if dk is None else None; ln = str(dk[0][d]) if v is None else s.hlen(v.r) if d == 0 else s.op(f'zext i32 {s.hdr(v.r, 3)} to i64'); e = next(iter(os.values()))[0]
-            hi = s.op(f'icmp sle i64 {s.op(f"add i64 {H}, {max(os)}")}, {ln}'); lo = s.op(f'icmp sge i64 {s.op(f"add i64 {L}, {min(os)}")}, 0'); ok = s.op(f'and i1 {hi}, {lo}')
-            s.guard(s.op(f'or i1 {ok}, {s.op(f"icmp sge i64 {L}, {H}")}'), e, 0)
+            if not (L.isdigit() and int(L)+min(os) >= 0): s.guard(s.op(f'or i1 {s.op(f"icmp sge i64 {s.op(f"add i64 {L}, {min(os)}")}, 0")}, {s.op(f"icmp sge i64 {L}, {H}")}'), e, 0)
+            lim.append((a, max(os), ln, e))
             for o in os: s.safe.add((a, d, n, o))
+        return lim
     def offset(s, q, n):
         if q.k == 'var' and q.a[0] == n: return 0
         if q.k == 'bin' and q.a[0] in '+-' and q.a[1].k == 'var' and q.a[1].a[0] == n and q.a[2].k == 'num' and isinstance(q.a[2].a[0], int): return q.a[2].a[0] if q.a[0] == '+' else -q.a[2].a[0]
