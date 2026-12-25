@@ -77,7 +77,7 @@ def split(body, keep, params):
 
 class Infer:
     def __init__(s, main, p, again=False):
-        s.p = p; s.funcs = p.funcs; s.insts = {k: [] for k in p.funcs}; s.fields = {n: {f: C() for f in fs} for n, fs in p.structs.items()}; s.shared = set(); s.shrinks = s.guess = s.open = False
+        s.p = p; s.funcs = p.funcs; s.insts = {k: [] for k in p.funcs}; s.fields = {n: {f: C() for f in fs} for n, fs in p.structs.items()}; s.shared = set(); s.nilable = set(); s.shrinks = s.guess = s.open = False
         s.main = Inst(dict(name='main', ps=[], body=main, locals=p.assigned, ln=0), 'main'); s.gl = p.assigned
         if again: return
         used = {n.a[0] for f in p.funcs.values() for n in walk(f['body']) if n.k == 'var' and n.a[0] not in f['locals']} | {x for f in p.funcs.values() for n in walk(f['body']) if n.k in ('set', 'aug') for t in (n.a[0] if n.k == 'set' else [n.a[0]]) for x in ([t.a[0]] if t.k == 'var' else []) if x not in f['locals']}
@@ -124,10 +124,12 @@ class Infer:
         elif c.k == 'N':
             if d.k is None: d.k = 'N'; s.changed = True
             elif d.k not in REF+('N',): s.bad(e, f'nil used where {show(d)} is expected')
+            elif d.k == 'R': s.nilable.add(d.n)
         else: s.unify(d, c, e)
     def unify(s, d, c, e):
         d, c = F(d), F(c)
         if d is c: return
+        if 'N' in (d.k, c.k): s.nilable |= {q.n for q in (d, c) if q.k == 'R'}
         if d.k in (None, 'N') and not (d.k == 'N' and c.k not in REF+('N', None)): s.changed |= d.k != c.k; d.up = c; return
         if c.k in (None, 'N') and not (c.k == 'N' and d.k not in REF+('N',)): s.changed |= d.k != c.k; c.up = d; return
         if d.k in 'if' and c.k in 'if':
@@ -276,7 +278,11 @@ class Infer:
         return c
     def arith(s, e, o, l, r):
         l, r = F(l), F(r)
-        if l.k is None or r.k is None: return None
+        if l.k is None or r.k is None:
+            q = l if r.k is None else r
+            if q.k not in ('i', 'f', 'S') or q.k == 'S' and o != '+': return None
+            if not s.guess: s.open = True; return None
+            return FL() if q.k == 'f' or o == '/' else S() if q.k == 'S' else I(q.b)          # recursion: the unknown side is the result being computed
         if o == '+' and l.k == r.k == 'S': return S()
         if o == '+' and l.k == r.k == 'L': s.unify(l, r, e); return F(r)
         if o == '*' and l.k == 'S' and r.k == 'i': return S()

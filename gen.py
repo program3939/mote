@@ -28,13 +28,45 @@ class Gen:
             i = todo.pop()
             if id(i) in s.reach: continue
             s.reach[id(i)] = i; todo += i.calls.values()
-        insts = list(s.reach.values()); s.gdir = set(); s.mutations(insts); s.constants(insts); s.direct(insts); s.analyse(insts)
+        insts = list(s.reach.values()); s.gdir = set(); s.valuestructs(insts); s.mutations(insts); s.constants(insts); s.direct(insts); s.analyse(insts)
         for i in insts: s.function(i)
         s.typetable()
         at = f'"target-cpu"="{s.o.cpu}" "target-features"="{s.o.feat}" "prefer-vector-width"="{s.o.vb*8}" "min-legal-vector-width"="{s.o.vb*8}"'
         s.glob += [f'@g.{n} = internal global {s.lt(F(s.inf.main.vars[n]))} {s.zero(F(s.inf.main.vars[n]))}' for n in sorted(s.inf.shared) if n in s.inf.main.vars]
         s.glob += [f'{q} = internal global i32 0' for q in sorted(s.gviews)]+['@nilhdr = internal constant [4 x i32] zeroinitializer, align 8']
         return '\n'.join([f'target triple = "{s.o.triple}"', '@H = external global [0 x i8]']+s.glob+s.funs+sorted(s.decl.values())+[f'attributes #0 = {{ nounwind {at} }}', f'attributes #1 = {{ nounwind minsize optsize {at} }}', 'attributes #2 = { cold noreturn nounwind }', f'attributes #3 = {{ nounwind "target-cpu"="{s.o.cpu}" "target-features"="{s.o.feat}" "prefer-vector-width"="{min(s.o.vb*8, 256)}" }}']+s.md)+'\n'
+    def valuestructs(s, insts):
+        """small structs whose fields are never assigned, that are never nil and never compared, are values: they live inside lists,
+        maps, other structs and registers instead of behind a reference"""
+        bad = set(s.inf.nilable); s.vals = set(); FS = s.inf.fields; name = lambda i, e: (lambda c: c.n if c.k == 'R' else None)(F(i.ty.get(id(e))) if id(e) in i.ty else F((i if '.' in e.a[0] or i is s.inf.main or e.a[0] in i.f['locals'] else s.inf.main).vars.get(e.a[0])) if e.k == 'var' else F(None))
+        for i in insts:
+            for n in walk(i.f['body']):
+                k, a = n.k, n.a; q = []
+                if k in ('if', 'while', 'cond'): q = [a[0]]
+                elif k == 'un': q = [a[1]]
+                elif k == 'bin': q = [a[1], a[2]]
+                elif k == 'nary': q = list(a[1])
+                elif k == 'red' and a[0] in ('any', 'all', 'count'): q = [a[2]]
+                elif k in ('set', 'aug'): q = [t.a[0] for t in (a[0] if k == 'set' else [a[0]]) if t.k == 'fld']
+                elif k == 'call' and a[0] in FS and id(n) not in i.calls: bad |= {F(c).n for c in list(FS[a[0]].values())[len(a[1]):] if F(c).k == 'R'}
+                bad |= {name(i, x) for x in q if isinstance(x, N)}
+        def size(n, seen):
+            """words of a struct stored by value; large when it contains itself"""
+            if n in bad or n in seen: return 99 if n in seen else 1
+            return sum(sz(c, seen | {n}) for c in FS[n].values())
+        def sz(c, seen): c = F(c); return size(c.n, seen) if c.k == 'R' else sum(sz(x, seen) for x in c.a) if c.k == 'T' else 1
+        while True:
+            more = {n for n in FS if n not in bad and size(n, frozenset()) > 4}
+            if not more: break
+            bad |= more
+        s.vals = {n for n in FS if n not in bad and FS[n]}
+        if not s.vals: return
+        seen = set(); todo = [c for i in insts for c in [*i.vars.values(), *i.ps, i.ret, *i.ty.values()]]+[c for f in FS.values() for c in f.values()]
+        while todo:
+            c = F(todo.pop())
+            if id(c) in seen or c is None: continue
+            seen.add(id(c)); todo += c.a
+            if c.k == 'R' and c.n in s.vals: c.k = 'T'; c.a = list(FS[c.n].values()); todo += c.a
     def analyse(s, insts):
         """call graph facts: which functions allocate, which are hot, whether regions are used at all"""
         def ty(i, e): return F(i.ty.get(id(e)))
@@ -83,7 +115,7 @@ class Gen:
             if n.k == 'call':
                 if id(n) in i.calls:
                     if i.calls[id(n)].alloc: return True
-                elif n.a[0] in s.inf.fields or n.a[0] in ALLOC: return True
+                elif n.a[0] in s.inf.fields and n.a[0] not in s.vals or n.a[0] in ALLOC: return True
         return False
     def wantregion(s, i, n):
         if n.k == 'red': body = [n.a[1][1:], n.a[2]] if n.a[1][0].k == 'each' else [n.a[1], n.a[2]]; ok = n.a[0] != 'sort' and F(i.ty.get(id(n))).k in ('i', 'f') and n.a[1][0].k != 'if'
@@ -862,7 +894,7 @@ class Gen:
             step(f)(None, NX); s.jmp(NX); s.lbl(NX)
             if not bits: s.e(f'store i64 {s.op(f"add i64 {i}, 1")}, ptr {p}')
             s.jmp(H); s.lbl(E); return
-        ec = F(c.a[0]); des = ec.k == 'T' and len(ns) > 1 and len(ec.a) == len(ns)
+        ec = F(c.a[0]); des = ec.k == 'T' and not ec.n and len(ns) > 1 and len(ec.a) == len(ns)
         def elem(i):
             q = s.loadp(s.at(s.hdr(v.r, 0), i, ec), ec)
             if des:
@@ -1040,11 +1072,12 @@ class Gen:
         if v.k == 'S': return s.call('void', 'rt_puts', f'i64 {v.r}')
         if v.k == 'T':
             for j, x in enumerate(c.a):
+                if c.n and F(x).k in REF+('N', None): continue
                 if j: s.call('void', 'rt_char', 'i32 32')
                 s.fmt(s.val(s.op(f'extractvalue {s.lt(c)} {v.r}, {j}'), x), '')
             return
         if c.k == 'L':
-            ec = F(c.a[0]); sep = 10 if ec.k in ('L', 'T') else 32
+            ec = F(c.a[0]); sep = 10 if ec.k == 'L' or ec.k == 'T' and not ec.n else 32
             def f(i, nx): s.sep(i, sep); s.fmt(s.loadp(s.at(s.hdr(v.r, 0), i, ec), ec), '')
             return s.forrange('0', s.hlen(v.r), '1', f)
         if c.k == 'X':
@@ -1141,6 +1174,8 @@ class Gen:
         if k == 'dim' and s.isdir(a[0]): return ci(s.dir[s.vkey(s.i, a[0].a[0])][0][a[1]])
         if k == 'dim':
             v = s.ex(a[0]); return V('i', s.hlen(v.r) if a[1] == 0 else s.op(f'zext i32 {s.hdr(v.r, 3)} to i64'), C('i', 32)) if F(v.t).k != 'S' else V('i', s.op(f'lshr i64 {v.r}, 35'), C('i', 32))
+        if k == 'fld' and s.ty(a[0]).k == 'T':
+            v = s.ex(a[0]); c = F(v.t); j = list(s.inf.fields[c.n]).index(a[1]); return s.val(s.op(f'extractvalue {s.lt(c)} {v.r}, {j}'), c.a[j])
         if k == 'fld': v = s.ex(a[0]); return s.val(s.rawfield(v.r, F(v.t).n, a[1]), s.inf.fields[F(v.t).n][a[1]])
         if k == 'slice':
             v = s.ex(a[0]); lo = s.i64(s.ex(a[1])) if a[1] is not None else '0'; hi = s.i64(s.ex(a[2])) if a[2] is not None else str((1 << 62))
@@ -1446,6 +1481,10 @@ class Gen:
         if id(e) in s.i.calls:
             i = s.i.calls[id(e)]; vs = [s.conv(s.ex(x), c) for x, c in zip(args, i.ps)]; rt = s.lt(i.ret) if F(i.ret).k not in ('V', None) else 'void'
             r = s.call(rt, f'f.{i.name}', *[f'{s.lt(c)} {v}' for v, c in zip(vs, i.ps)], cc='fastcc '); return VOID if rt == 'void' else s.val(r, i.ret)
+        if f in s.vals:
+            c = F(t); r = 'zeroinitializer'
+            for j, x in enumerate(args): v = s.ex(x); r = s.op(f'insertvalue {s.lt(c)} {r}, {s.lt(c.a[j])} {s.conv(v, c.a[j])}, {j}')
+            return V('T', r, c)
         if f in s.inf.fields:
             d, z = s.layout(f); vs = [s.ex(x) for x in args]; a = s.call('i64', 'rt_new', f'i64 {z}'); h = s.op(f'trunc i64 {s.op(f"lshr exact i64 {a}, 3")} to i32')
             for j, (n, c) in enumerate(s.inf.fields[f].items()):
