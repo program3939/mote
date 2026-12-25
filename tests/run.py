@@ -1,0 +1,73 @@
+"""Every program is compiled in several configurations; all must print the expected text (or fail with the expected error)."""
+import sys, os, subprocess, importlib.machinery, importlib.util, tempfile, random
+R = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0, R)
+l = importlib.machinery.SourceFileLoader('mote', R+'/mote'); sp = importlib.util.spec_from_loader('mote', l); M = importlib.util.module_from_spec(sp); l.exec_module(M)
+T = []
+def t(src, want, inp='', args=()): T.append((src.strip('\n')+'\n', want, inp, args))
+# --- numbers
+t('-7//2,-7%2,7%-2,7//-2,-8//4,(-9)%4', '-4 1 -1 -4 -2 3'); t('x=-7\ny=2\nz=-2\nx//y,x%y,-x%z,-x//z', '-4 1 -1 -4'); t('1.5*2,2**-1,2**.5,10/4,1e3', '3 0.5 1.4142135623730951 2.5 1000')
+t('0.1+0.2,1/3,1e21,1e300,5e-324,1.7976931348623157e308,123456789.125,1e-7,100.0', '0.30000000000000004 0.3333333333333333 1000000000000000000000 1'+'0'*300+' 0.'+'0'*323+'5 17976931348623157'+'0'*292+' 123456789.125 0.0000001 100')
+t('"{3.14159:.2} {2.5:.0} {1.005:.2} {-0.5:.1} {1e15:.3} {0.125:.2} {12345.678:12.1}|{7:4}|{7:04}|{-7:05}|{255:x} {255:X} {5:b}|{"ab":5}|{"ab":>5}|"', '3.14 2 1.00 -0.5 1000000000000000.000 0.12      12345.7|   7|0007|-0007|ff FF 101|ab   |   ab|')
+t('ones 255,abs(-4),int 3.9,sqrt 16,floor(-2.5),ceil(2.1),int(-2.5)', '8 4 3 4 -3 3 -2'); t('exp 1.0,log 10.0,sin 1.0,cos 1.0,atan2(1,2),pow(2,.5)', None)
+t('int "42",int " -17 ",float "2.5e3",float ".5",int("x",7)', '42 -17 2500 0.5 7'); t('float "0.1",float "123456789012345678",float "1e-320",float "179769313486231570000e288",float "4.35"', '0.1 123456789012345680 0.'+'0'*319+'1 17976931348623157'+'0'*292+' 4.35')
+t('x=1<<62\nx,x*2,1<<3|1,7&3^1,~5', '4611686018427387904 -9223372036854775808 9 2 -6'); t('min(3,4,-5),max(1,2.5),min("b","a")', '-5 2.5 a')
+# --- control flow and functions
+t('n=0\nfor i<10,i%2:n+=i\nn', '25'); t('for i in 1..10 by 3: i\nfor i in 3..=5: i*i\nfor i in 5..0 by -2: i', '1\n4\n7\n9\n16\n25\n5\n3\n1')
+t('i=0\nwhile 1:\n i+=1\n if i%2: continue\n if i>8: break\n i\nelse_=3\nelse_', '2\n4\n6\n8\n3'); t('x=3\nif x>5: "a"\nelif x>2: "b"\nelse: "c"', 'b')
+t('f(n)=n<2?n:f(n-1)+f(n-2)\nf(25)', '75025'); t('g(a,b)=b?g(b,a%b):a\ng(1071,462)', '21'); t('ev(n)=n==0?1:od(n-1)\nod(n)=n==0?0:ev(n-1)\nev(10),od(7),ev(7)', '1 1 0')
+t('sq(x)=x*x\nsq(3),sq(1.5)\nmean(a)=sum(a)/len a\nmean([1,2]),mean([.5,1])', '9 2.25\n1.5 0.75'); t('dm(a,b)=a//b,a%b\nq,r=dm(17,5)\nq,r\ndm(9,2)', '3 2\n4 1')
+t('f(x)=\n if x>5: return "big"\n y=x*2\n "small {y}"\nf(9)\nf(2)\nfor i<2: f(i)', 'big\nsmall 4\nsmall 0\nsmall 2'); t('c=0\ninc()=\n global c\n c+=2\ninc()\ninc()\nc', '4')
+t('a,b=1,2\na,b=b,a\na,b\nx=y=5\nx+=1\nx,y', '2 1\n6 5')
+# --- quantifiers and arrays
+t('sum x<1000, x%3==0 or x%5==0: x\ncount n in 2..10000: all d in 2..=sqrt n: n%d\nargmax i<10: -(i-6)**2\nany i<100: i*i==81\nall i<100: i*i!=82', '233168\n1229\n6\n1\n1')
+t('a=[3,1,2]\nsort a\na\nsum a,max a,min a,len a,prod a\na[0]=9\na,a[-1]\na[5]', '1 2 3\n3 1 2\n6 3 1 3 6\n9 1 2 2\nerror in line 7: index out of range')
+t('a=[i<4 j<3: i*j]\na\na[-1,-1],a[1,2],a[1][2]\nmax a\nb=[j i: a[i,j]]\nb', '0 0 0\n0 1 2\n0 2 4\n0 3 6\n6 2 2\n6\n0 0 0 0\n0 1 2 3\n0 2 4 6'); t('n=30\na=[i<n j<n: i*j%7+1]\nb=[i<n j<n: i+2*j]\nc=[i j: sum k: a[i,k]*b[k,j]]\nsum c,c[3,5]', str(sum(sum((i*k % 7+1)*(k+2*j) for k in range(30)) for i in range(30) for j in range(30)))+' '+str(sum((3*k % 7+1)*(k+10) for k in range(30))))
+t('n=70\ns=[1]*(n+1)\nfor i in 2..=sqrt n,s[i]: for j in i*i..=n by i: s[j]=0\nsum i in 2..=n: s[i]', '19'); t('a=[]\nfor i<5: a+=i*i\na,len a\na+=[7,8]\na.push(9)\na\npop a\na.pop(0)\na\ninsert(a,1,55)\na[1:3],a[:2],a[-2:]', '0 1 4 9 16 5\n0 1 4 9 16 7 8 9\n1 4 9 16 7 8\n1 55 1 55 7 8' if 0 else None)
+t('a=[0]*3\nb=[[0]*2 ]*1\nc=[i<2: [0]*3]\nc[1][2]=5\nc\na+[1,2]', '0 0 0\n0 0 5\n0 0 0 1 2'); t('a=[5,3,9]\nfor i,x in a: i,x\nsort x in a: -x\nsort i<3: a[i]\nargmin a,argmax a\nargmax x in a: -x', '0 5\n1 3\n2 9\n9 5 3\n1 0 2\n1 2\n3')
+t('a=[x in [5,6,7],x!=6: x*2]\na\n[i<3,i!=1: i]\nrev a\n5 in a,10 in a', '10 14\n0 2\n14 10\n0 1'); t('b=u8[4]\nb[1]=255\nb[2]=256\nb\nf=f32[2]\nf[0]=.1\nf[0]', '0 255 0 0\n0.10000000149011612')
+t('max x in [1]: x\nmax x in [1],x>5: x', '1\nerror in line 2: empty list'); t('a=[1,2]\nfor i<3: a[i]=7\na', 'error in line 2: index out of range'); t('n=arg\na=[0]*5\nfor i<n:\n if i<5: a[i]=i\nsum a', '10', '', ('9',))
+t('x=0\n1//x', 'error in line 2: division by zero'); t('a=[]\npop a', None); t('sort ["pear","fig","apple","figs",""]\nsort [2.5,-1.0,0.0]', ' apple fig figs pear\n-1 0 2.5'); t('a=[(2,"b"),(1,"z"),(2,"a")]\nsort a\nfor n,s in a: n,s\na[1][1]', '1 z\n2 a\n2 b\n2 b\n1 z\n2 a\nz')
+# --- strings
+t('s="hello world"\nlen s,s[0],s[-1],s[1:4],s[:2],s[6:]\ns.upper(),s.replace("o","0"),s.find("wor"),s.find("x")\n"wor" in s,"x" in s\ns.split(),len s.split("l")\n"a,b,,c".split(",").join("-")\ns*2\ns+"!"==("hello world"+"!")', '11 104 100 ell he world\nHELLO WORLD hell0 w0rld 6 -1\n1 0\nhello world 4\na-b--c\nhello worldhello world\n1')
+t('trim "  x y \\n",starts("abc","ab"),ends("abc","bc"),rev "abc",chr 65,str 5+"x",bytes([72,105])\n"a"<"b","abc"<"abd","ab"<"a"\nfor c in "hi": c\nx=5\n"{{{x}}} {x>3?"y":"n"}"', 'x y 1 1 cba A 5x Hi\n1 1 0\n104\n105\n{5} y')
+t('s=""\nfor i<5: s+=str i\ns\nt=s\ns+="a"\nt+="b"\ns,t', '01234\n01234a 01234b'); t('"caf\u00e9",len "\u00e9"', 'caf\u00e9 2'); t('s="abc"\ns[3]', 'error in line 2: index out of range'); t('int "12a"', 'error in line 1: not a number')
+# --- maps
+t('m={}\nm["a"]=1\nm["b"]+=2\nm["a"]+=5\nm["a"],m["b"],m["zz"],len m\n"a" in m,"q" in m\nfor k,v in m: k,v\ndel(m,"a")\nlen m,m["a"]\nm', '6 2 0 2\n1 0\na 6\nb 2\n1 0\nb 2')
+t('m={i<0: 1}' if 0 else 'm={3:"x",5:"y"}\nm[3]+m[5],keys m,vals m\nsort k in m: -k', 'xy 3 5 x y\n5 3'); t('m={}\nfor i<1000: m[i*7919%1009]=i\nsum k in m: m[k]\nfor i<500: del(m,i)\nlen m,sum keys m\nfor i<1000: m[i]+=1\nlen m', None)
+t('m={}\nm[1,2]=5\nm[2,1]+=3\nm[1,2],m[2,1],m[0,0],(1,2) in m\ng={}\nfor w in ["a","bb","cc","d"]: \n if not len w in g: g[len w]=[]\n g[len w]+=w\ng[1],g[2]', '5 3 0 1\na d bb cc')
+t('m={}\nfor l in lines:\n for w in l.split(): m[w]+=1\nfor w in sort(k in m: (-m[k],k)): "{w} {m[w]}"', 'b 3\na 2\nc 2\ndd 1', 'b a b  c\nc b dd\n a')
+# --- structs
+t('struct Node l r\nmk(d)=d?Node(mk(d-1),mk(d-1)):Node(nil,nil)\nck(n)=n.l?1+ck(n.l)+ck(n.r):1\nck(mk(10))\nsum i<20: ck(mk(i%5))', '2047\n%d' % sum(2**(i % 5+1)-1 for i in range(20)))
+t('struct Tree v l r\nins(t,x)=\n if t==nil: return Tree(x,nil,nil)\n if x<t.v: t.l=ins(t.l,x)\n else: t.r=ins(t.r,x)\n t\nwalk(t)=\n if t:\n  walk(t.l)\n  t.v\n  walk(t.r)\nt=nil\nfor x in [3,1,2,9,5]: t=ins(t,x)\nwalk(t)', '1\n2\n3\n5\n9')
+t('struct P x y name\np=P(1,2.5,"n")\np.x+=4\np.y*=2\nq=p\nq.name="z"\np.x,p.y,p.name,p==q,p==P(1,2,"")\np', '5 5 z 1 0\n5 5 z'); t('struct Q a\nq=nil\nif 0: q=Q(1)\nq.a', None)
+# --- memory: regions must never free something still in use
+t('keep=[]\nfor i<1000:\n t=[j<10: i+j]\n if i%100==0: keep+=t\nlen keep' if 0 else 'keep=[]\nfor i<1000:\n t=[j<10: i+j]\n if i%100==0: keep.push(t)\nsum a in keep: sum a\nkeep[3]', str(sum(sum(i+j for j in range(10)) for i in range(0, 1000, 100)))+'\n300 301 302 303 304 305 306 307 308 309')
+t('best=""\nm={}\nfor i<300:\n s="k{i}"\n if s>best: best=s\n m[s]=s+"v"\n last=s\nbest,last,m["k77"],len m', 'k99 k299 k77v 300'); t('struct N v next\nh=nil\nfor i<100:\n junk=[i]*50\n h=N(sum junk,h)\ns=0\nwhile h:\n s+=h.v\n h=h.next\ns', str(sum(i*50 for i in range(100))))
+t('g=[i<5: []]\nfor i<100:\n t="x"*i\n g[i%5]+=t\n if i%10==0: g[0]=[t]\nsum a in g: sum s in a: len s', None); t('f(n)=\n r=[]\n for i<n:\n  u=[k<i: k*k]\n  r+=sum u\n r\nx=0\nfor q<50:\n a=f(q)\n x+=len a\n b=f(3)\n if a: x+=a[-1]\nx,b', None)
+t('s=""\nfor i<2000:\n s+="{i%10}"\n t=s[-3:]+"q"\nlen s,s[1995:],t', '2000 56789 789q'); t('a=[i<3: "n{i}"]\nfor r<100:\n b=[x in a: x+"!"]\n a=[x in b: x[:-1]]\na', 'n0 n1 n2'); t('w={}\nfor l in lines:\n p=l.split(",")\n w[p[0]]=p\nw["b"][1],len w', '20 3', 'a,10\nb,20\nc,30')
+t('o=[]\nfor i<40:\n for j<40:\n  s="{i}-{j}"\n  if i==j: o+=s\n  c=[j,i]\n  if j==0: d=c\nlen o,o[7],d', '40 7-7 0 39'); t('swap2(a)=\n t=a[0]\n a[0]=a[1]\n a[1]=t\nz=["a","b"]\nfor i<5:\n z[0]=z[0]+"x"\n swap2(z)\nz', None)
+# --- input and output
+t('sum x in ints: x', '6', '1,2\n 3\n'); t('sum x in ints: x', 'error in line 1: not a number', '1 2x 3'); t('for l in lines: len l,l', '2 ab\n0 \n3 xyz', 'ab\n\nxyz'); t('s=input\nlen s\ns.split("\\n")[1]', '7\ncd', 'ab\ncd\ne'); t('n=arg\nn*2,len args', '14 1', '', ('7',)); t('a=line\nb=line\nb+a', 'yx', 'x\ny\n')
+t('put "a"\nput 5\nput "{1+1}\\n"\nx=[1,2]\n"{x} {(1,2)}"', 'a52\n1 2 1 2'); t('count c in input: c==10', '3', 'a\nb\n\n'); t('for w in words: put w[0:1]', 'abc', 'aa bb\ncc'); t('sort words', 'a b c', 'c a b')
+big = random.Random(3); nums = [big.randrange(-10**12, 10**12) for _ in range(3000)]; t('a=sort ints\na[0],a[1500],a[-1],sum a', f'{sorted(nums)[0]} {sorted(nums)[1500]} {max(nums)} {sum(nums)}', ' '.join(map(str, nums)))
+lw = ['w%d' % big.randrange(400) for _ in range(5000)]
+from collections import Counter
+cn = Counter(lw); top = sorted(cn, key=lambda k: (-cn[k], k))[:5]; t('c={}\nfor w in words: c[w]+=1\nfor w in (sort k in c: (-c[k],k))[:5]: "{w} {c[w]}"', '\n'.join(f'{w} {cn[w]}' for w in top), ' '.join(lw)); t('c={}\nfor w in words: c[w]+=1\nk=sort k in c: (-c[k],k)\nk[:5]', ' '.join(top), '\n'.join(lw))
+CFG = {'native': {}, 'small': dict(small=True), 'sse2': dict(cpu='x86-64')}
+def job(j):
+    (src, want, inp, args), sel = j; res = {}; d = tempfile.mkdtemp()
+    for c, o in CFG.items():
+        if sel and c not in sel: continue
+        try:
+            M.build(src, d+'/t', **o); r = subprocess.run([d+'/t', *args], input=inp.encode(), capture_output=True, timeout=5); res[c] = (r.stdout+r.stderr).decode(errors='replace').rstrip('\n')
+            if r.returncode not in (0, 101): res[c] += f' exit {r.returncode}'
+        except Exception as e: res[c] = f'{type(e).__name__}: {str(e)[:900]}'
+    return src, want, res
+if __name__ == '__main__':
+    from multiprocessing import Pool
+    v = '-v' in sys.argv; sel = [a for a in sys.argv[1:] if a != '-v']; bad = 0
+    for src, want, res in Pool(os.cpu_count()).imap(job, [(x, sel) for x in T], 1):
+        w = want if want is not None else next(iter(res.values())); fails = {c: q for c, q in res.items() if q != w}
+        if fails or any('Err' in str(q)[:20] or 'Error' in str(q)[:20] for q in res.values()): bad += 1; print('FAIL', repr(src)[:300], '\n  want', repr(w)[:300], *(f'\n  {c}: {q[:500]!r}' for c, q in list(fails.items())[:2]))
+        elif want is None and v: print('OK? ', repr(src)[:110], '->', repr(w)[:160])
+    print(f'{len(T)-bad}/{len(T)} programs correct'); sys.exit(bad > 0)

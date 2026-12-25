@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""mote - compiler driver
+
+  mote run file.mo [args]      compile and run
+  mote build file.mo [-o out]  native executable without libc
+  mote -e 'code' [args]        one-liner
+  options: --small  optimise for size   --cpu NAME (default native)   --target TRIPLE   --ir FILE
+"""
+import sys, os, subprocess, tempfile, re, struct
+HERE = os.path.dirname(os.path.realpath(__file__)); sys.path.insert(0, HERE); sys.dont_write_bytecode = True
+from parse import parse, Err
+from infer import Infer
+from gen import Gen
+sys.setrecursionlimit(20000)
+class Opt: pass
+_cache = {}
+def target(cpu, triple):
+    if (cpu, triple) in _cache: return _cache[cpu, triple]
+    o = Opt(); a = ['clang', '--target='+triple] if triple else ['clang']; x86 = not triple or triple.startswith('x86')
+    o.mflag = [f'-march={cpu}'] if x86 or triple.startswith('riscv') else [f'-mcpu={cpu}'] if cpu != 'native' else []
+    ll = subprocess.run(a+o.mflag+['-O1', '-S', '-emit-llvm', '-x', 'c', '-', '-o', '-'], input='int f(void){return 1;}', capture_output=True, text=True)
+    if ll.returncode: raise Err(ll.stderr)
+    g = lambda p, d='': (re.search(p, ll.stdout) or [0, d])[1]
+    o.triple = g(r'target triple = "([^"]*)"'); o.cpu = g(r'"target-cpu"="([^"]*)"', 'generic'); o.feat = g(r'"target-features"="([^"]*)"'); f = o.feat.split(',')
+    o.vb = 64 if '+avx512dq' in f and '+avx512vl' in f else 32 if '+avx2' in f else 16 if '+sse2' in f or '+neon' in f else 0
+    o.cflags = a[1:]+o.mflag; _cache[cpu, triple] = o; return o
+def compile_ir(src, o, path='.'):
+    main, p = parse(src, path); return Gen(Infer(main, p).run(), o)
+def build(src, out, cpu='native', triple=None, small=False, irout=None, path='.', asm=None):
+    o = target(cpu, triple); o.small = small; g = compile_ir(src, o, path); ir = g.run()
+    if irout: open(irout, 'w').write(ir)
+    with tempfile.TemporaryDirectory() as d:
+        open(d+'/p.ll', 'w').write(ir); lvl = '-Oz' if small else '-O3'
+        c = ['clang']+o.cflags+[lvl, '-flto', '-ffreestanding', '-fno-builtin', '-nostdlib', '-static', '-fuse-ld=lld', '-fno-asynchronous-unwind-tables', '-fno-stack-protector', '-fno-strict-aliasing', '-mno-red-zone' if False else '-w',
+             '-Wl,--omagic,--build-id=none,-z,nognustack,--gc-sections,--strip-all', '-Wl,--defsym=H=0']+(['-DHEAP'] if g.heap else [])+(['-DWINDOW'] if g.window else [])+([f'-Wl,--lto-O{2 if small else 3}'])
+        if o.vb == 64 and not small: c += ['-mprefer-vector-width=512']
+        if asm: subprocess.run(['clang']+o.cflags+[lvl, '-w', '-S', d+'/p.ll', '-o', asm])
+        r = subprocess.run(c+[d+'/p.ll', HERE+'/rt.c', '-o', d+'/x'], capture_output=True, text=True)
+        if r.returncode: raise Err('backend:\n'+r.stderr[:3000])
+        strip_sections(d+'/x'); data = open(d+'/x', 'rb').read()
+        if os.path.exists(out): os.unlink(out)
+        open(out, 'wb').write(data); os.chmod(out, 0o755)
+def strip_sections(f):
+    b = bytearray(open(f, 'rb').read())
+    if b[4] != 2: return
+    po, = struct.unpack_from('<Q', b, 32); n, = struct.unpack_from('<H', b, 56); end = 64+56*n
+    for i in range(n):
+        t, _, off, _, _, fs = struct.unpack_from('<IIQQQQ', b, po+56*i)
+        if t == 1: end = max(end, off+fs)
+    struct.pack_into('<Q', b, 40, 0); struct.pack_into('<HHH', b, 58, 0, 0, 0); open(f, 'wb').write(b[:end])
+def main():
+    a = sys.argv[1:]; o = {}; out = None; rest = []; src = None; path = '.'
+    if not a: print(__doc__); return
+    cmd = a.pop(0) if a[0] in ('run', 'build') else 'run'
+    while a:
+        x = a.pop(0)
+        if src is not None and cmd == 'run' and x != '--ir': rest.append(x); continue
+        if x == '--cpu': o['cpu'] = a.pop(0)
+        elif x == '--target': o['triple'] = a.pop(0)
+        elif x == '--small': o['small'] = True
+        elif x == '--ir': o['irout'] = a.pop(0)
+        elif x == '--asm': o['asm'] = a.pop(0)
+        elif x == '-o': out = a.pop(0)
+        elif x == '-e': src = a.pop(0)
+        elif src is None: src = open(x, encoding='utf-8', errors='surrogateescape').read(); name = x; path = os.path.dirname(x) or '.'
+        else: rest.append(x)
+    try:
+        if cmd == 'build': build(src, out or os.path.splitext(name)[0], path=path, **o)
+        else:
+            f = tempfile.mktemp(prefix='mote'); build(src, f, path=path, **o)
+            try: sys.exit(subprocess.run([f]+rest).returncode)
+            finally: os.unlink(f)
+    except Err as e: sys.exit(f'mote: {e}')
+if __name__ == '__main__': main()
