@@ -330,7 +330,10 @@ class Parser:
             if s.at('not'): ln = s.ln(); s.p += 2; l = N('un', 'not', N('bin', 'in', l, s.expr(lvl+1), ln=ln), ln=ln); continue
             ln = s.ln(); o = s.pk()[1]; s.p += 1; r = s.expr(lvl+1); l = N('bin', o, l, r, ln=ln)
             if lvl == CMP and s.pk()[0] == 'op' and s.pk()[1] in BIN[lvl]:
-                o2 = s.pk()[1]; s.p += 1; l = N('bin', 'and', l, N('bin', o2, r, s.expr(lvl+1), ln=ln), ln=ln)
+                o2 = s.pk()[1]; s.p += 1; x = s.expr(lvl+1)
+                if any(n.k in ('call', 'red', 'comp', 'block') for n in walk(r)):              # a<f()<b: the middle is evaluated once
+                    v, w = s.fresh('c'), s.fresh('c'); V = lambda n: N('var', n, ln=ln); l = N('block', [N('set', [V(v)], [l.a[1]], ln=ln), N('set', [V(w)], [r], ln=ln)], N('bin', 'and', N('bin', o, V(v), V(w), ln=ln), N('bin', o2, V(w), x, ln=ln), ln=ln), ln=ln)
+                else: l = N('bin', 'and', l, N('bin', o2, r, x, ln=ln), ln=ln)
         return l
     def unary(s):
         ln = s.ln()

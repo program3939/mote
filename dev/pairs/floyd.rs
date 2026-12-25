@@ -1,0 +1,1 @@
+fn main(){ let n=400usize; let mut x:i64=1; let mut d=vec![vec![0i64;n];n]; for i in 0..n { for j in 0..n { x=(x*1103515245+12345)%(1<<31); d[i][j]=if i==j {0} else {x/65536%1000+1}; } } for k in 0..n { for i in 0..n { for j in 0..n { let c=d[i][k]+d[k][j]; if c<d[i][j] {d[i][j]=c;} } } } println!("{}",d.iter().map(|r|r.iter().sum::<i64>()).sum::<i64>()); }

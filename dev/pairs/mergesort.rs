@@ -1,0 +1,2 @@
+fn ms(a:&[i64])->Vec<i64>{ if a.len()<2 {return a.to_vec();} let m=a.len()/2; let l=ms(&a[..m]); let r=ms(&a[m..]); let mut o=Vec::with_capacity(a.len()); let (mut i,mut j)=(0,0); while i<l.len()&&j<r.len() { if l[i]<=r[j] {o.push(l[i]);i+=1;} else {o.push(r[j]);j+=1;} } o.extend_from_slice(&l[i..]); o.extend_from_slice(&r[j..]); o }
+fn main(){ let mut x:i64=1; let mut a=vec![]; for _ in 0..500000 { x=(x*1103515245+12345)%(1<<31); a.push(x); } let b=ms(&a); println!("{} {} {}",b.windows(2).all(|w|w[0]<=w[1]) as i32,b[0],b[b.len()-1]); }

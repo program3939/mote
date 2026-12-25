@@ -1,0 +1,4 @@
+use std::collections::HashMap;
+struct T<'a>{k:u8,s:&'a str}
+fn lex(t:&str)->Vec<T>{ let s=t.as_bytes(); let mut r=vec![]; let mut i=0; while i<s.len() { let c=s[i]; let mut j=i; if c.is_ascii_digit() { while j<s.len()&&s[j].is_ascii_digit() {j+=1;} r.push(T{k:1,s:&t[i..j]}); } else if c.is_ascii_lowercase()||c==b'_' { while j<s.len()&&(s[j].is_ascii_lowercase()||s[j]==b'_'||s[j].is_ascii_digit()) {j+=1;} r.push(T{k:2,s:&t[i..j]}); } else if c==b' '||c==b'\n' {j+=1;} else { j+=1; r.push(T{k:3,s:&t[i..j]}); } i=j; } r }
+fn main(){ let s="let foo_1 = (bar + 42) * baz9 - 1234567;\nif x >= 10 { call(y, z, 5); }\n".repeat(4000); let mut n=0i64; let mut c:HashMap<&str,i64>=HashMap::new(); for _ in 0..5 { let a=lex(&s); n+=a.len() as i64; for t in &a { if t.k==2 { *c.entry(t.s).or_insert(0)+=1; } } n+=a.iter().filter(|t|t.k==1).map(|t|t.s.parse::<i64>().unwrap()).sum::<i64>(); } println!("{} {} {}",n,c.len(),c["foo_1"]); }

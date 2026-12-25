@@ -24,6 +24,9 @@ class G:
             if c == 4 and MI: a, b = s.ex('s', 0); return f'{MI}[{a}]', f'{MI}.get({b},0)'
             if c == 5 and LL: return f'(sum q in {LL}: len q)', f'sum(len(q) for q in {LL})'
             if c == 6 and d > 0: a, b = s.ex('i', d-1), s.ex('i', d-1); o = r.choice('+-*'); return f'(({a[0]}{o}{b[0]})%1009)', f'(({a[1]}{o}{b[1]})%1009)'
+            V = s.pick('v'); LV = s.pick('lv')
+            if V and r.random() < .3: return f'{V}.a', f'{V}.a'
+            if LV and r.random() < .3: return f'(sum q in {LV}: q.a+len q.b)', f'sum(q.a+len(q.b) for q in {LV})'
             x = str(r.randrange(100)); return x, x
         if t == 's':
             c = r.randrange(6); K = s.pick('r'); LS = s.pick('ls')
@@ -44,23 +47,25 @@ class G:
             q = [s.ex(e, d-1) for _ in range(r.randrange(1, 4))]; return '['+','.join(x[0] for x in q)+']', '['+','.join(x[1] for x in q)+']'
         if t in ('lli', 'lls'):
             q = [s.ex(t[1:], d-1) for _ in range(r.randrange(1, 4))]; return '['+','.join(x[0] for x in q)+']', '['+','.join(x[1] for x in q)+']'
+        if t == 'v': a, b = s.ex('i', d-1), s.ex('s', d-1); return f'V({a[0]},{b[0]})', f'V({a[1]},{b[1]})'
+        if t == 'lv': q = [s.ex('v', d-1) for _ in range(r.randrange(1, 3))]; return '['+','.join(x[0] for x in q)+']', '['+','.join(x[1] for x in q)+']'
         if t == 'lr': q = [s.ex('r', d-1) for _ in range(r.randrange(1, 3))]; return '['+','.join(x[0] for x in q)+']', '['+','.join(x[1] for x in q)+']'
         if t == 'r':
             a, b, c = s.ex('i', d-1), s.ex('s', d-1), s.ex('li', d-1); n = (v, v) if v and s.r.random() < .5 else ('nil', 'None'); return f'R({a[0]},{b[0]},{c[0]},{n[0]})', f'R({a[1]},{b[1]},{c[1]},{n[1]})'
     def stmt(s, d):
-        r = s.r; c = r.randrange(17); T = ['i', 's', 'li', 'ls', 'lli', 'lls', 'r', 'lr']
+        r = s.r; c = r.randrange(17); T = ['i', 's', 'li', 'ls', 'lli', 'lls', 'r', 'lr', 'v', 'lv']
         if c < 4: t = r.choice(T); e = s.ex(t); v = s.new(t); s.out(f'{v}={e[0]}', f'{v}={e[1]}'); s.sc[-1][v] = t; return
         if c == 4:
             t = r.choice(T); v = s.pick(t)
             if v: e = s.ex(t); s.out(f'{v}={e[0]}', f'{v}={e[1]}')
         elif c in (5, 6):
-            t = r.choice(['li', 'ls', 'lli', 'lls', 'lr']); v = s.pick(t)
+            t = r.choice(['li', 'ls', 'lli', 'lls', 'lr', 'lv']); v = s.pick(t)
             if v: e = s.ex(t[1:]); s.out(f'if len {v}<30: {v}.push({e[0]})', f'if len({v})<30: {v}.append({e[1]})')
         elif c == 7:
-            t = r.choice(['li', 'ls', 'lli', 'lls', 'lr']); v = s.pick(t)
+            t = r.choice(['li', 'ls', 'lli', 'lls', 'lr', 'lv']); v = s.pick(t)
             if v: e = s.ex(t[1:]), s.ex(t[1:]); s.out(f'if len {v}<30: {v}+=[{e[0][0]},{e[1][0]}]', f'if len({v})<30: {v}.extend([{e[0][1]},{e[1][1]}])')
         elif c == 8:
-            t = r.choice(['li', 'ls', 'lli', 'lr']); v = s.pick(t)
+            t = r.choice(['li', 'ls', 'lli', 'lr', 'lv']); v = s.pick(t)
             if v: e = s.ex(t[1:]); k = r.randrange(3); s.out(f'if len {v}>{k}: {v}[{k}]={e[0]}', f'if len({v})>{k}: {v}[{k}]={e[1]}')
         elif c == 9:
             v = s.pick('r')
@@ -91,13 +96,15 @@ class G:
                 elif t in ('lli', 'lls'): s.out(f'for q in {v}: "{v} {{len q}} {{q}}"', f'for q in {v}: print("{v}",len(q),*q)')
                 elif t == 'r': s.out(f'"{v} {{dump {v}}}"', f'print("{v}",dump({v}))')
                 elif t == 'lr': s.out(f'for q in {v}: "{v} {{dump q}}"', f'for q in {v}: print("{v}",dump(q))')
+                elif t == 'v': s.out(f'"{v} {{{v}.a}} {{{v}.b}}"', f'print("{v}",{v}.a,{v}.b)')
+                elif t == 'lv': s.out(f'for q in {v}: "{v} {{q.a}} {{q.b}}"', f'for q in {v}: print("{v}",q.a,q.b)')
                 elif t == 'mi': s.out(f'for q in sort keys {v}: "{v} {{q}} {{{v}[q]}}"', f'for q in sorted({v}): print("{v}",q,{v}[q])')
                 elif t == 'ml': s.out(f'for q in sort keys {v}: "{v} {{q}} {{{v}[q]}}"', f'for q in sorted({v}): print("{v}",q,*{v}[q])')
     def program(s):
-        s.m = ['struct R k t l n', 'dump(x)=', ' o=""', ' d=0', ' while x and d<4:', '  o+="{x.k},{x.t},{sum x.l},{len x.l};"', '  x=x.n', '  d+=1', ' o']
-        s.p = ['import sys', 'class R:', ' def __init__(s,k,t,l,n): s.k,s.t,s.l,s.n=k,t,l,n', 'def dump(x):', ' o="";d=0', ' while x and d<4: o+=f"{x.k},{x.t},{sum(x.l)},{len(x.l)};";x=x.n;d+=1', ' return o']
+        s.m = ['struct R k t l n', 'struct V a b', 'dump(x)=', ' o=""', ' d=0', ' while x and d<4:', '  o+="{x.k},{x.t},{sum x.l},{len x.l};"', '  x=x.n', '  d+=1', ' o']
+        s.p = ['import sys', 'class R:', ' def __init__(s,k,t,l,n): s.k,s.t,s.l,s.n=k,t,l,n', 'class V:', ' def __init__(s,a,b): s.a,s.b=a,b', 'def dump(x):', ' o="";d=0', ' while x and d<4: o+=f"{x.k},{x.t},{sum(x.l)},{len(x.l)};";x=x.n;d+=1', ' return o']
         for j in range(s.r.randrange(0, 4)):
-            ps = [s.r.choice(['i', 's', 'li', 'lli', 'r']) for _ in range(s.r.randrange(1, 4))]; t = s.r.choice(['i', 's', 'li', 'lli', 'ls', 'r']); ns = [f'a{j}{k}' for k in range(len(ps))]
+            ps = [s.r.choice(['i', 's', 'li', 'lli', 'r', 'v', 'lv']) for _ in range(s.r.randrange(1, 4))]; t = s.r.choice(['i', 's', 'li', 'lli', 'ls', 'r', 'v', 'lv']); ns = [f'a{j}{k}' for k in range(len(ps))]
             s.sc = [dict(zip(ns, ps))]; s.out(f'f{j}({",".join(ns)})=', f'def f{j}({",".join(ns)}):'); s.depth = 1
             for _ in range(s.r.randrange(2, 6)): s.stmt(1)
             e = s.ex(t); s.out(e[0], 'return '+e[1]); s.depth = 0; s.fn.append((f'f{j}', ps, t))

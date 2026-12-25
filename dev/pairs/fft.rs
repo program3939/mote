@@ -1,0 +1,3 @@
+#[derive(Clone,Copy)] struct C{r:f64,i:f64}
+fn fft(a:&[C])->Vec<C>{ let n=a.len(); if n==1 {return a.to_vec();} let e=fft(&(0..n/2).map(|k|a[2*k]).collect::<Vec<_>>()); let o=fft(&(0..n/2).map(|k|a[2*k+1]).collect::<Vec<_>>()); let mut r=vec![C{r:0.0,i:0.0};n]; for k in 0..n/2 { let w=-2.0*std::f64::consts::PI*k as f64/n as f64; let (c,s)=(w.cos(),w.sin()); let x=c*o[k].r-s*o[k].i; let y=c*o[k].i+s*o[k].r; r[k]=C{r:e[k].r+x,i:e[k].i+y}; r[k+n/2]=C{r:e[k].r-x,i:e[k].i-y}; } r }
+fn main(){ let a:Vec<C>=(0..1usize<<17).map(|k|C{r:(k*7919%1000) as f64/1000.0,i:0.0}).collect(); let b=fft(&a); println!("{:.6} {:.6} {:.6}",b.iter().map(|x|x.r*x.r+x.i*x.i).sum::<f64>()/b.len() as f64,b[5].r,b[77].i); }

@@ -1392,7 +1392,17 @@ class Gen:
         """the table is visible under its name before it is filled; elements not filled yet read as zero"""
         if e.rec: s.call('void', 'rt_clear0', f'i32 {h}', f'i64 {s.st(F(s.ty(e).a[0]))[1]}'); s.setvar(e.rec, V('h', h, s.ty(e)))
     def comp(s, e):
-        gs, b = e.a; t = s.ty(e); ec = F(t.a[0]); z = s.st(ec)[1]; s.unbind(b)
+        gs, b = e.a; t = s.ty(e); ec = F(t.a[0]); z = s.st(ec)[1]
+        if (t.k == 'X' or len(gs) == 1) and any(g.k == 'rng' and not all(s.pure(x) for x in (g.a[1], g.a[2])) for g in gs):      # bounds with side effects: evaluated once, used for size and loop
+            q = []
+            for g in gs:
+                ab = []
+                for x in g.a[1:3]:
+                    if s.pure(x): ab.append(x); continue
+                    y = N('var', f'bnd.{id(x)}', ln=g.ln); s.i.vars[y.a[0]] = s.i.ty[id(y)] = s.ty(x); s.bind[y.a[0]] = s.ex(x); ab.append(y)
+                q.append(N('rng', g.a[0], *ab, *g.a[3:], ln=g.ln))
+            e2 = N('comp', q, b, ln=e.ln); e2.rec = e.rec; s.i.ty[id(e2)] = t; s.keepalive = getattr(s, 'keepalive', []); s.keepalive.append(e2); return s.comp(e2)
+        s.unbind(b)
         if t.k == 'X':
             ns = []
             for g in gs: L = s.i64(s.ex(g.a[1])); H = s.bound(g.a[2], g.a[4]); ns.append(s.op(f'sub i64 {H}, {L}'))
@@ -1417,6 +1427,9 @@ class Gen:
                 s.gens(gs, f, b, r); s.leave(r); return V('h', h, t)
             d = s.hdr(h, 0); r = s.enter(e, [N('expr', [b])]); s.gens(gs, lambda nx: s.storep(s.at(d, ix[0], ec), s.into(h, s.bodyx(b), ec, t), ec), b, r, ix); s.leave(r); return V('h', h, t)
         h = s.call('i32', 'rt_list', 'i64 0', f'i64 {z}'); s.bindrec(e, h); r = s.enter(e, [N('expr', [b])]); s.gens(gs, lambda nx: s.push(h, s.bodyx(b), t), b, r); s.leave(r); return V('h', h, t)
+    def pure(s, e):
+        """can be evaluated twice: no user function, no reading, nothing taken away"""
+        return not any(n.k in ('block', 'set', 'aug') or n.k == 'call' and (id(n) in s.i.calls or n.a[0] in ('pop', 'read', 'put')) or n.k == 'var' and n.a[0] in ('line', 'lines', 'words', 'ints', 'input', 'time') and not s.isvar(s.i, n.a[0]) for n in walk(e))
     nokern = 0
     def reaches(s, i, goal):
         seen, todo = set(), list(i.calls.values())

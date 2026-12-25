@@ -1,0 +1,2 @@
+fn run(p:&[i64])->(i64,i64){ let mut r=[0i64;4]; let mut i=0usize; let mut n=0; loop { match p[i] { 0=>{r[p[i+1] as usize]=p[i+2];i+=3;} 1=>{r[p[i+1] as usize]+=r[p[i+2] as usize];i+=3;} 2=>{r[p[i+1] as usize]=r[p[i+2] as usize];i+=3;} 3=>{r[p[i+1] as usize]+=p[i+2];i+=3;} 4=>{ if r[p[i+1] as usize]<p[i+2] {i=p[i+3] as usize;} else {i+=4;} } 5=>return (r[p[i+1] as usize],n), _=>{} } n+=1; } }
+fn main(){ let q:Vec<i64>=std::hint::black_box(vec![0,0,0,0,1,0,3,0,1,1,1,0,3,2,3,1,2,1,4,0,20000000,6,5,1]); let (a,b)=run(&q); println!("{} {}",a,b); }
