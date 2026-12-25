@@ -285,11 +285,24 @@ static double quot(u64 m, int k) {
   return exactd(m, -k);
 #endif
 }
+#ifndef SMALL
+/* 5^(16k) for k = -23..21, rounded to 64 bits, top bit set */
+static const u64 p5[45] = {13322153209170430825ULL, 14790561230404931453ULL, 16420821625123739832ULL, 18230774251475056849ULL, 10120112665365530918ULL, 11235582092889474423ULL, 12474001934591998823ULL, 13848924157002783034ULL, 15375394465392026071ULL, 17070116948172426942ULL, 9475818434452569184ULL, 10520271803096747014ULL, 11679847981112819760ULL, 12967236152753102995ULL, 14396524142538228425ULL, 15983352577617880225ULL, 17745086042373215101ULL, 9850501549098619803ULL, 10936253623915059622ULL, 12141680576410806693ULL, 13479973333575319897ULL, 14965776766268445882ULL, 16615349947311448411ULL, 9223372036854775808ULL, 10240000000000000000ULL, 11368683772161602974ULL, 12621774483536188887ULL, 14012984643248170709ULL, 15557538194652854268ULL, 17272337110188889251ULL, 9588073174409622174ULL, 10644899600020376800ULL, 11818212630765741799ULL, 13120851772591970218ULL, 14567071740625403795ULL, 16172698447808779627ULL, 17955302187076837702ULL, 9967194951097567536ULL, 11065809325636130662ULL, 12285516299433008782ULL, 13639663065038175362ULL, 15143067982934716300ULL, 16812182738118149117ULL, 9332636185032188790ULL, 10361307573072618726ULL};
+/* m * 10^ex with 64 bit arithmetic.  The product is off by less than 8 units of its last place; when that could change the rounding, -1 is returned */
+static double nearly(u64 m, int ex) { if (!m || ex < -326 || ex > 310) return -1; int k = ex >> 4, r = ex & 15, lz = __builtin_clzll(m); u64 f = 1, w = m << lz; for (int i = 0; i < r; i++) f *= 5;
+  int lf = __builtin_clzll(f); __uint128_t q = (__uint128_t)p5[k + 23] * (f << lf); u64 p = q >> 64; int e = (int)((long)(k * 16) * 1217359 >> 19) - 63 + 64 - lf; if (!(p >> 63)) p = (u64)(q >> 63), e--;
+  q = (__uint128_t)p * w; u64 h = q >> 64; e += 64 - lz; if (!(h >> 63)) h = (u64)(q >> 63), e--; u64 low = h & 2047; if (low - 1016 <= 16) return -1; h = (h >> 11) + (low >> 10); e += ex + 11; if (h >> 53) h >>= 1, e++;
+  int be = e + 52 + 1023; if (be < 1 || be > 2046) return -1; union { u64 u; double d; } v = {(u64)be << 52 | (h & ((1ULL << 52) - 1))}; return v.d; }
+#endif
 double rt_float(u64 s, i64 line) { s = rt_trim(s); u8 *p = SP(s), *e = p + SN(s); int neg = p < e && *p == '-', nd = 0, ex = 0, any = 0; if (p < e && (*p == '-' || *p == '+')) p++; u64 m = 0;
   for (; p < e && (u8)(*p - '0') < 10; p++) { any = 1; if (nd < 19) { m = m * 10 + *p - '0'; nd += m != 0; } else ex++; }
   if (p < e && *p == '.') for (p++; p < e && (u8)(*p - '0') < 10; p++) { any = 1; if (nd < 19) { m = m * 10 + *p - '0'; nd += m != 0; ex--; } }
   if (!any) goto bad; if (p < e && (*p | 32) == 'e') { p++; int n = p < e && *p == '-', x = 0; if (p < e && (*p == '-' || *p == '+')) p++; if (p == e) goto bad; for (; p < e && (u8)(*p - '0') < 10; p++) if (x < 9999) x = x * 10 + *p - '0'; ex += n ? -x : x; }
-  if (p != e) goto bad; double r; if (m < 1ULL << 53 && ex >= -22 && ex <= 22) r = ex < 0 ? (double)m / p10[-ex] : (double)m * p10[ex]; else r = m && ex < 0 && ex >= -19 ? quot(m, -ex) : exactd(m, ex); return neg ? -r : r;
+  if (p != e) goto bad; double r; if (m < 1ULL << 53 && ex >= -22 && ex <= 22) r = ex < 0 ? (double)m / p10[-ex] : (double)m * p10[ex]; else r = m && ex < 0 && ex >= -19 ? quot(m, -ex) : 
+#ifndef SMALL
+    (r = nearly(m, ex)) >= 0 ? r :
+#endif
+    exactd(m, ex); return neg ? -r : r;
 bad: rt_trap(line << 4 | 1); }
 
 /* ---- floats to text: shortest digits that read back exactly */
