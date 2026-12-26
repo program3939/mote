@@ -1564,7 +1564,11 @@ class Gen:
         s.gens(gs, f, b); n = s.hlen(tmp); return s.permuted(tmp, [(s.addr(s.hdr(h, 0)), int(c.k == 'S')) for h, c in zip(kl, ks)], n, t)
     def permuted(s, h, keys, n, t):
         ec = F(t.a[0]); z = s.st(ec)[1]; pm = s.call('i32', 'rt_list', f'i64 {n}', 'i64 4'); pc = C('i', 32); s.forrange('0', n, '1', lambda i, nx: s.storep(s.at(s.hdr(pm, 0), i, pc), V('i', i, pc), pc))
-        for p, kd in reversed(keys): s.call('void', 'rt_sortby', f'i64 {s.op(f"ptrtoint ptr {p} to i64")}', f'i32 {pm}', f'i64 {n}', f'i64 {kd}')
+        if len(keys) == 1: s.call('void', 'rt_sortby', f'i64 {s.op(f"ptrtoint ptr {keys[0][0]} to i64")}', f'i32 {pm}', f'i64 {n}', f'i64 {keys[0][1]}')
+        else:
+            q = s.slot(f'[{len(keys)} x i64]')
+            for j, (p, kd) in enumerate(keys): s.e(f'store i64 {s.op(f"ptrtoint ptr {p} to i64")}, ptr {s.op(f"getelementptr i64, ptr {q}, i64 {j}")}')
+            s.call('void', 'rt_sortkeys', f'i64 {s.op(f"ptrtoint ptr {q} to i64")}', f'i32 {pm}', f'i64 {n}', f'i64 {len(keys)}', f'i64 {sum(int(kd == 1) << j for j, (p, kd) in enumerate(keys))}')
         o = s.call('i32', 'rt_list', f'i64 {n}', f'i64 {z}'); s.forrange('0', n, '1', lambda i, nx: s.storep(s.at(s.hdr(o, 0), i, ec), s.loadp(s.at(s.hdr(h, 0), s.loadp(s.at(s.hdr(pm, 0), i, pc), pc).r, ec), ec), ec)); return V('h', o, t)
     def sortlist(s, v, e, x=None):
         t = F(v.t); ec = F(t.a[0]); z = s.st(ec)[1]

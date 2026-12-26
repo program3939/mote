@@ -482,7 +482,12 @@ u32 rt_mcopy(u32 h, i64 es) { M *m = MH(h); u32 g = rt_map(0); M *q = MH(g); *q 
 /* ---- sorting: stable radix sort of (key, number) pairs; string keys use an 8 byte prefix and settle ties by comparison */
 typedef struct { u64 k; u32 i; } KI;
 static u32 H[2048];
-static KI *radix(KI *a, KI *b, i64 n) { u64 lo = ~0ULL, hi = 0; for (i64 i = 0; i < n; i++) { if (a[i].k < lo) lo = a[i].k; if (a[i].k > hi) hi = a[i].k; } int bits = hi == lo ? 0 : 64 - __builtin_clzll(hi - lo);
+/* data that already consists of few ascending runs is merged; stops at the first sign of disorder */
+static KI *runs(KI *a, KI *b, i64 n, int passes) { u32 r[65]; int m = 0, most = 1 << (passes < 6 ? passes : 6); r[m++] = 0; for (i64 i = 1; i < n; i++) if (a[i].k < a[i - 1].k) { if (m == most) return 0; r[m++] = i; } r[m] = n;
+  while (m > 1) { int q = 0; for (int j = 0; j < m; j += 2) { if (j + 1 == m) { memcpy(b + r[j], a + r[j], (r[j + 1] - r[j]) * sizeof(KI)); r[q++] = r[j]; continue; }
+      KI *x = a + r[j], *xe = a + r[j + 1], *y = xe, *ye = a + r[j + 2], *o = b + r[j]; while (x < xe && y < ye) { _Bool c = y->k < x->k; const KI *z = c ? y : x; *o++ = *z; y += c; x += !c; }
+      if (x < xe) memcpy(o, x, (u8 *)xe - (u8 *)x); else memcpy(o, y, (u8 *)ye - (u8 *)y); r[q++] = r[j]; } r[q] = n; m = q; KI *t = a; a = b; b = t; } return a; }
+static KI *radix(KI *a, KI *b, i64 n) { u64 lo = ~0ULL, hi = 0; for (i64 i = 0; i < n; i++) { if (a[i].k < lo) lo = a[i].k; if (a[i].k > hi) hi = a[i].k; } int bits = hi == lo ? 0 : 64 - __builtin_clzll(hi - lo); KI *z = runs(a, b, n, (bits + 10) / 11 + 1); if (z) return z;
   for (int s = 0; s < bits; s += 11) { memset(H, 0, sizeof H); for (i64 i = 0; i < n; i++) H[(a[i].k - lo) >> s & 2047]++; u32 c = 0; for (int i = 0; i < 2048; i++) { u32 x = H[i]; H[i] = c; c += x; } for (i64 i = 0; i < n; i++) b[H[(a[i].k - lo) >> s & 2047]++] = a[i]; KI *t = a; a = b; b = t; } return a; }
 static void msort(KI *a, KI *t, i64 n, const u64 *str) {               /* stable merge sort; str: compare full strings */
 #define LESS(x, y) (str ? (x.k != y.k ? x.k < y.k : rt_scmp(str[x.i], str[y.i]) < 0) : x.k < y.k)
@@ -493,16 +498,24 @@ void rt_sortby(u64 ks, u32 perm, i64 n, i64 kind) { u32 *p = (u32 *)A(LH(perm)->
   for (i64 i = 0; i < n; i++) { u64 x = k[p[i]]; if (kind == 1) { u64 m = SN(x), v = ld(SP(x), 0); v = 0; if (m >= 8) v = __builtin_bswap64(*(u64 *)SP(x)); else for (u64 j = 0; j < 8; j++) v = v << 8 | (j < m ? SP(x)[j] : 0); x = v; } a[i].k = x; a[i].i = p[i]; }
   if (kind == 1 || n < 256) msort(a, b, n, kind == 1 ? k : 0); else a = radix(a, b, n);
   for (i64 i = 0; i < n; i++) p[i] = a[i].i; hiwater(); hp = save; }
+/* m keys per element, most important first: neighbouring numbers are packed into one word when their ranges fit, then sorted from the last key to the first */
+static int pack(u64 *a, u64 *b, i64 n) { u64 la = ~0ULL, ha = 0, lb = ~0ULL, hb = 0; for (i64 i = 0; i < n; i++) { u64 x = a[i], y = b[i]; la = x < la ? x : la; ha = x > ha ? x : ha; lb = y < lb ? y : lb; hb = y > hb ? y : hb; } int w = hb == lb ? 0 : 64 - __builtin_clzll(hb - lb), v = ha == la ? 0 : 64 - __builtin_clzll(ha - la);
+  if (v + w > 63) return 0; for (i64 i = 0; i < n; i++) a[i] = (a[i] - la) << w | (b[i] - lb); return 1; }
+void rt_sortkeys(u64 ks, u32 perm, i64 n, i64 m, i64 kinds) { u64 *k = (u64 *)ks; for (i64 j = m; j--;) if (kinds >> j & 1) rt_sortby(k[j], perm, n, 1); else if (!j || kinds >> (j - 1) & 1 || !n || !pack((u64 *)k[j - 1], (u64 *)k[j], n)) rt_sortby(k[j], perm, n, 0); }
 #define RAD(T, NAME) static void NAME(T *a, T *b, i64 n, T flip) { T lo = ~(T)0, hi = 0; for (i64 i = 0; i < n; i++) { T k = a[i] ^ flip; lo = k < lo ? k : lo; hi = k > hi ? k : hi; } int bits = hi == lo ? 0 : 64 - __builtin_clzll((u64)(hi - lo)); T *o = a; \
   for (int s = 0; s < bits; s += 11) { memset(H, 0, sizeof H); for (i64 i = 0; i < n; i++) H[(T)((a[i] ^ flip) - lo) >> s & 2047]++; u32 c = 0; for (int i = 0; i < 2048; i++) { u32 x = H[i]; H[i] = c; c += x; } for (i64 i = 0; i < n; i++) { T k = a[i]; b[H[(T)((k ^ flip) - lo) >> s & 2047]++] = k; } T *t = a; a = b; b = t; } if (a != o) memcpy(o, a, n * sizeof(T)); }
 RAD(u64, rad64) RAD(u32, rad32)
 static int narrow64(i64 *v, i64 n) { i64 lo = v[0], hi = v[0]; for (i64 i = 0; i < n; i++) { lo = v[i] < lo ? v[i] : lo; hi = v[i] > hi ? v[i] : hi; } if ((u64)hi - lo >> 32) return 0; u32 *a = (u32 *)v; for (i64 i = 0; i < n; i++) a[i] = (u32)((u64)v[i] - lo); rad32(a, a + n, n, 0); for (i64 i = n; i--;) v[i] = (i64)((u64)a[i] + lo); return 1; }
 static void ins64(i64 *a, i64 n) { for (i64 i = 1; i < n; i++) { i64 k = a[i], j = i; while (j && a[j - 1] > k) a[j] = a[j - 1], j--; a[j] = k; } }
+/* nothing to do for ascending data; the check gives up at the first descent */
+static int sorted(const u8 *d, i64 n, i64 kind, i64 es) { if (es == 8 && kind == 2) { const double *a = (const double *)d; for (i64 i = 1; i < n; i++) if (!(a[i - 1] < a[i])) return 0; return 1; }
+  if (es == 8) { const i64 *a = (const i64 *)d; for (i64 i = 1; i < n; i++) if (a[i] < a[i - 1]) return 0; return 1; } if (kind == 3) { const int *a = (const int *)d; for (i64 i = 1; i < n; i++) if (a[i] < a[i - 1]) return 0; return 1; } const u32 *a = (const u32 *)d; for (i64 i = 1; i < n; i++) if (a[i] < a[i - 1]) return 0; return 1; }
 /* in place sort of a plain list; kind 0 int, 2 float, 1 string */
 void rt_sort(u32 h, i64 kind, i64 es) { L *l = LH(h); i64 n = l->n; u8 *d = A(l->d); if (n < 2) return; u64 save = hp;
   if (kind == 1) { u32 pm = rt_list(n, 4); u32 *p = (u32 *)A(LH(pm)->d); for (i64 i = 0; i < n; i++) p[i] = i; rt_sortby((u64)d, pm, n, 1); u64 *t = (u64 *)talloc(n * 8), *e = (u64 *)d; for (i64 i = 0; i < n; i++) t[i] = e[p[i]]; memcpy(d, t, n * 8); }
   else if (es == 1) { u32 c[256]; memset(c, 0, sizeof c); for (i64 i = 0; i < n; i++) c[d[i]]++; for (int v = 0; v < 256; v++) while (c[v]--) *d++ = v; }
   else if (es == 2) { u16 *e = (u16 *)d; u32 *c = (u32 *)talloc(65536 * 4); memset(c, 0, 65536 * 4); for (i64 i = 0; i < n; i++) c[e[i]]++; for (int v = 0; v < 65536; v++) while (c[v]--) *e++ = v; }
+  else if (es >= 4 && kind != 1 && sorted(d, n, kind, es)) ;
   else if (es == 4) rad32((u32 *)d, (u32 *)talloc(n * 4), n, kind == 3 ? 1u << 31 : 0);
   else { i64 *a = (i64 *)d; if (kind == 2) for (i64 i = 0; i < n; i++) a[i] ^= (i64)((u64)(a[i] >> 63) >> 1); if (n < 64) ins64(a, n); else if (!narrow64(a, n)) rad64((u64 *)a, (u64 *)talloc(n * 8), n, 1ULL << 63); if (kind == 2) for (i64 i = 0; i < n; i++) a[i] ^= (i64)((u64)(a[i] >> 63) >> 1); }
   hiwater(); hp = save; }
