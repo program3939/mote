@@ -115,7 +115,7 @@ def one(seed):
     m, p = G(seed).program(); d = tempfile.mkdtemp(); open(d+'/p.py', 'w').write(p); w = subprocess.run([sys.executable, d+'/p.py'], capture_output=True, text=True, timeout=20)
     if w.returncode: return seed, 'python: '+w.stderr[-200:], m
     want = '\n'.join(l.rstrip() for l in w.stdout.split('\n'))
-    for c in ('native', 'stress', 'small'):
+    for c in ('native', 'stress', 'minor', 'gen', 'small'):
         try: M.build(m, d+'/t', **CFG[c]); r = subprocess.run([d+'/t'], capture_output=True, timeout=10); g = '\n'.join(l.rstrip() for l in r.stdout.decode(errors='replace').split('\n'))
         except Exception as e: return seed, f'{c}: {type(e).__name__} {str(e)[-300:]}', m
         if g != want or r.returncode:

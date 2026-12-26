@@ -172,7 +172,7 @@ class Gen:
         if c.k == 'S': return 1
         if c.k not in REF: return 0
         def key(c, n=0):
-            c = F(c); return c.n if c.k == 'R' else c.k+(str(s.st(c)[1]) if c.k in 'if' else '')+('('+','.join(key(x, n+1) for x in c.a)+')' if c.a and n < 9 else '')
+            c = F(c); return c.n if c.k == 'R' else (c.k or '?')+(str(s.st(c)[1]) if c.k in ('i', 'f') else '')+('('+','.join(key(x, n+1) for x in c.a)+')' if c.a and n < 9 else '')
         k = key(c)
         if k in s.tids: return s.tids[k]
         s.tids[k] = n = len(s.types); s.types.append(None)
@@ -553,13 +553,13 @@ class Gen:
         """The outermost loop of ordinary code gets its region at once.  Everywhere else the region is opened only after an iteration
         really allocated something: loops that rarely allocate cost one comparison, and the first iteration's garbage falls to the enclosing region"""
         if now: return s.openfunction(h)
-        lazy = bool(s.regs) or s.i.hot; m = s.slot('[7 x i64]'); mk = s.slot('i64'); s.gl_rt('rt_rm'); op = h0 = None
+        lazy = bool(s.regs) or s.i.hot; m = s.slot('[11 x i64]'); mk = s.slot('i64'); s.gl_rt('rt_rm'); op = h0 = None
         if lazy: s.gl_rt('hp'); op, h0 = s.slot('i1'), s.slot('i64'); s.e(f'store i1 false, ptr {op}'); s.e(f'store i64 0, ptr {mk}'); s.e(f'store i64 {s.op("load i64, ptr @hp")}, ptr {h0}')
         r = (m, mk, h[1], op, h0); s.regs.append(r); h[2] = r
         if not lazy: s.doenter(r)
     def openfunction(s, h):
         """region of a whole function call: only once the surrounding region holds a fair amount of memory, so that small functions stay cheap"""
-        m = s.slot('[7 x i64]'); mk = s.slot('i64'); op = s.slot('i1'); s.gl_rt('rt_rm'); s.gl_rt('hp'); s.gl_rt('rt_fr'); s.e(f'store i1 false, ptr {op}'); s.e(f'store i64 0, ptr {mk}')
+        m = s.slot('[11 x i64]'); mk = s.slot('i64'); op = s.slot('i1'); s.gl_rt('rt_rm'); s.gl_rt('hp'); s.gl_rt('rt_fr'); s.e(f'store i1 false, ptr {op}'); s.e(f'store i64 0, ptr {mk}')
         r = (m, mk, h[1], op, None); s.regs.append(r); h[2] = r; A, B = s.lab(), s.lab(); u = s.op(f'sub i64 {s.op("load i64, ptr @hp")}, {s.op("load i64, ptr @rt_rm")}')
         s.br(s.op(f'icmp uge i64 {u}, {s.op("load i64, ptr @rt_fr")}'), A, B); s.lbl(A); s.doenter(r); s.jmp(B); s.lbl(B)
     def around(s, r): return [q for q in s.regs[:s.regs.index(r)] if q[3]] if r in s.regs else []
@@ -645,7 +645,7 @@ class Gen:
         """value v of type c is stored inside object h of type oc"""
         c = F(c)
         if not s.hasreg or v.c is not None: return v
-        if c.k == 'S': return V('S', s.call('i64', 'rt_kin', f'i32 {h}', f'i64 {v.r}'), c)
+        if c.k == 'S': return V('S', s.call('i64', 'rt_kin', f'i32 {h}', f'i64 {v.r}', f'i32 {s.tid(oc)}'), c)
         if c.k == 'T':
             r = s.conv(v, c)
             for j, x in enumerate(c.a):
@@ -761,7 +761,7 @@ class Gen:
             H, B, NX, E = s.lab(), s.lab(), s.lab(), s.lab(); s.unbind(a[1]); r = s.enter(x, a[1]); s.open(r) if r else None; s.jmp(H); s.lbl(H); s.br(s.b1(s.ex(a[0])), B, E); s.lbl(B); s.loops.append((NX, E, r, len(s.regs))); sb = dict(s.bind); s.block(a[1]); s.merge(sb); s.loops.pop()
             s.jmp(NX); s.lbl(NX); s.reset(r); s.jmp(H); s.lbl(E); s.leave(r)
         elif k == 'for':
-            if s.unrolled(a[0], a[1], lambda: s.block(a[1])): return
+            if not s.wantregion(s.i, x) and s.unrolled(a[0], a[1], lambda: s.block(a[1])): return
             s.unbind(a[1]); E = s.lab(); r = s.enter(x, a[1])
             def body(nx):
                 s.loops.append((nx, E, r, len(s.regs))); s.block(a[1]); s.loops.pop()
@@ -1252,7 +1252,7 @@ class Gen:
             for j, v in enumerate(vs): s.storep(s.op(f'getelementptr i8, ptr {p}, i64 {j*z}'), v, ec)
             return V('h', h, t)
         if k == 'map':
-            t = s.ty(e); h = s.call('i32', 'rt_map')
+            t = s.ty(e); h = s.call('i32', 'rt_map', f'i32 {s.tid(t)}')
             for x, y in a[0]: key, kd, es = s.key(t, [x]); v = s.ex(y); s.storev(s.op(f'getelementptr i8, ptr @H, i64 {s.call("i64", "rt_mref", f"i32 {h}", f"i64 {key}", f"i64 {kd}", f"i64 {es}")}'), s.fresh(v, t.a[1]), t.a[1])
             return V('h', h, t)
         if k == 'typed': t = s.ty(e); return V('h', s.call('i32', 'rt_zeros', f'i64 {s.i64(s.ex(a[1]))}', f'i64 {s.st(t.a[0])[1]}'), t)
@@ -1397,7 +1397,7 @@ class Gen:
         """container x about to be modified; a missing list or map inside a map is created on the way"""
         if x.k == 'idx' and s.ty(x.a[0]).k == 'M' and s.ty(x).k in ('L', 'M'):
             h, p, c = s.place(x); r = s.loadv(p, c).r; q = s.slot('i32'); s.e(f'store i32 {r}, ptr {q}'); A, B = s.lab(), s.lab(); s.br(s.op(f'icmp eq i32 {r}, 0'), A, B); s.lbl(A)
-            n = V('h', s.call('i32', 'rt_map') if F(c).k == 'M' else s.call('i32', 'rt_list', 'i64 0', f'i64 {s.st(F(c).a[0])[1]}'), c); s.into(h, n, c, s.owner(x)); s.storev(p, n, c); s.e(f'store i32 {n.r}, ptr {q}'); s.jmp(B); s.lbl(B); return V('h', s.op(f'load i32, ptr {q}'), c)
+            n = V('h', s.call('i32', 'rt_map', f'i32 {s.tid(c)}') if F(c).k == 'M' else s.call('i32', 'rt_list', 'i64 0', f'i64 {s.st(F(c).a[0])[1]}'), c); s.into(h, n, c, s.owner(x)); s.storev(p, n, c); s.e(f'store i32 {n.r}, ptr {q}'); s.jmp(B); s.lbl(B); return V('h', s.op(f'load i32, ptr {q}'), c)
         return s.ex(x)
     def leafstr(s, c, n):
         for _ in range(n-1): c = F(c.a[0])
