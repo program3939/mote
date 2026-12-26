@@ -41,3 +41,6 @@ Neue Testaufgaben, erst nach dem Einfrieren (Tag `eingefroren3`) geöffnet, bish
 - lh3/biofast
 
 Auswahl: Hat eine Sammlung mehr als 16 Aufgaben mit Rust-Fassung, zählen die 16 mit den kleinsten MD5-Werten ihres Aufgabennamens (Kleinbuchstaben). Aufgaben, deren Kern eine fremde C-Bibliothek ist, werden genannt und ebenfalls gezählt. Mote-Programme werden einmal nach dem Rust-Original geschrieben, mit denselben Algorithmen und Datenstrukturen; Fehler im Mote-Programm dürfen behoben werden, am Compiler ändert sich für die Hauptzahl nichts. Nicht ausdrückbare oder falsch rechnende Aufgaben zählen als Fehlschlag.
+
+## Verweise
+Die oben mit ihrem Tag genannten Stände stehen mit ihrer Commit-Nummer in [docs/MESSEN.md](docs/MESSEN.md#den-eingefrorenen-compiler-messen).

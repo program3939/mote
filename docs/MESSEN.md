@@ -37,16 +37,20 @@ Die Skripte übersetzen die Mote-Programme, messen beide Seiten, vergleichen die
 
 ### Den eingefrorenen Compiler messen
 
-Unabhängig sind nur die Zahlen des Compilers, der vor dem Öffnen der Aufgaben eingefroren wurde. Die Stände sind als Tags erhalten:
+Unabhängig sind nur die Zahlen des Compilers, der vor dem Öffnen der Aufgaben eingefroren wurde. Die Stände sind in der Historie erhalten:
 
-| Tag | Bedeutung |
-|---|---|
-| `eingefroren`, `eingefroren2`, `eingefroren3` | Compiler vor dem Öffnen der jeweiligen Testrunde |
-| `testergebnis`, `testergebnis2`, `testergebnis3` | derselbe Compiler, dazu die Testprogramme und Ergebnisse |
-| `endstand3` | Stand des Berichts nach der dritten Runde |
+| Stand | Commit | Inhalt |
+|---|---|---|
+| eingefroren | [`9da6fd0`](https://github.com/program3939/mote/commit/9da6fd0039) | Compiler vor dem Öffnen der Testrunde 1 |
+| eingefroren2 | [`3e820be`](https://github.com/program3939/mote/commit/3e820be371) | Compiler vor dem Öffnen der Testrunde 2 |
+| eingefroren3 | [`b84de32`](https://github.com/program3939/mote/commit/b84de32d90) | Compiler vor dem Öffnen der Testrunde 3 |
+| testergebnis | [`2aa3040`](https://github.com/program3939/mote/commit/2aa3040ced) | derselbe Compiler, dazu Testprogramme und Ergebnisse der Runde 1 |
+| testergebnis2 | [`27d26be`](https://github.com/program3939/mote/commit/27d26be1b8) | derselbe Compiler, dazu Testprogramme und Ergebnisse der Runde 2 |
+| testergebnis3 | [`5ea096a`](https://github.com/program3939/mote/commit/5ea096a4f9) | derselbe Compiler, dazu Testprogramme und Ergebnisse der Runde 3 |
+| endstand3 | [`c5b8f73`](https://github.com/program3939/mote/commit/c5b8f73736) | Stand des Berichts nach der dritten Runde |
 
 ```
-git worktree add ../mote-eingefroren testergebnis3
+git worktree add ../mote-eingefroren 5ea096a
 cd ../mote-eingefroren && python3 holdout3/run.py nochmal 3
 ```
 

@@ -231,7 +231,7 @@ dev/setup.sh
 python3 holdout3/run.py meinlauf 3
 ```
 
-`dev/setup.sh` lädt die fremden Sammlungen auf genau dem gemessenen Stand und baut deren Rust-Programme. Dafür sind zusätzlich Rust und rund 1,5 GB Platz nötig. Die Tags `eingefroren`, `eingefroren2` und `eingefroren3` markieren den Compiler vor jeder Testrunde. Details in [docs/MESSEN.md](docs/MESSEN.md).
+`dev/setup.sh` lädt die fremden Sammlungen auf genau dem gemessenen Stand und baut deren Rust-Programme. Dafür sind zusätzlich Rust und rund 1,5 GB Platz nötig. Die Commits mit dem eingefrorenen Compiler vor jeder Testrunde nennt [docs/MESSEN.md](docs/MESSEN.md#den-eingefrorenen-compiler-messen).
 
 ## Quellen der Vergleichsprogramme
 
