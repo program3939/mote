@@ -1,17 +1,71 @@
-# Mote 2 gegen Rust: Ergebnis
+# Mote gegen Rust: Ergebnis
 
 Rust-Seite: unveränderter fremder Originalcode, `opt-level=3`, LTO und `target-cpu=native`. Faktor über 1 heißt, Mote ist besser. Beste Zeit aus 3 bis 5 abwechselnden Läufen, Token mit o200k ohne Kommentare.
 
 ## Urteil je Ziel
 
+Grundlage sind drei unabhängige Testrunden mit zusammen 35 fremden Aufgaben. Der Compiler war jeweils eingefroren, bevor ich die Aufgaben geöffnet habe.
+
 | Ziel | Erreicht? | Beleg |
 |---|---|---|
-| Token | **Ja** | 3,2× weniger im Mittel über 18 fremde Aufgaben, bei 17 von 18 weniger; mit fünf Tokenizern fast gleich |
-| Programmgröße | **Ja, mit Einschränkung** | 50× kleiner als normales Rust, aber nur 1,7× kleiner als Rust ohne Standardbibliothek (6 Aufgaben) |
-| RAM | **Teilweise** | bei 15 von 18 Aufgaben weniger; bei datenreichen Aufgaben gemischt, bis zu 3× mehr |
-| Geschwindigkeit | **Nein, nicht allgemein** | erste unabhängige Runde 0,43×, zweite 1,73× (Median 1,07×, ohne den Ausreißer 1,22×) |
+| Token | **Ja** | 3,1× weniger im Mittel, bei 34 von 35 Aufgaben weniger |
+| Programmgröße | **Ja, mit Einschränkung** | 50× kleiner als normales Rust, aber nur 1,7× kleiner als Rust ohne Standardbibliothek (6 Aufgaben, vor dem Tempo-Umbau) |
+| RAM | **Nein, nicht allgemein** | bei 23 von 35 Aufgaben weniger; bei datenreichen Aufgaben oft mehr, in der dritten Runde einmal 6 GB statt 9 MB (inzwischen 119 MB) |
+| Geschwindigkeit | **Nein, nicht allgemein** | dritte Runde 1,19× im Mittel, schneller bei 9 von 17; ohne zwei schlecht vergleichbare Aufgaben 0,95× |
 
-Bei Zahlenschleifen, die der Compiler vektorisieren kann, ist Mote klar schneller. Bei gewöhnlichem Code mit Verweisen, Maps und Verzweigungen liegt es etwa gleichauf oder dahinter.
+Mote ist im Mittel etwa so schnell wie Rust. Bei Zahlenschleifen, die der Compiler vektorisieren kann, beim Sortieren und beim Anlegen vieler kleiner Objekte ist es klar schneller. Bei veränderlichen Structs in großen Listen, bei großen Ganzzahlen und bei Interpreterschleifen liegt es dahinter.
+
+## Dritte Testrunde (unabhängig)
+
+16 Aufgaben aus kostya/LangArena, nach fester Regel gezogen, und die einzige passende Rust-Aufgabe aus lh3/biofast. Alle 17 ließen sich ausdrücken und liefern die offizielle Prüfsumme. „Unabhängig“ ist der eingefrorene Compiler. „Nachher“ ist der heutige Stand, bei dem ich die Aufgaben kannte, also kein unabhängiger Beleg.
+
+| Aufgabe | Rust ms | Mote ms | Tempo unabhängig | Tempo nachher | RAM Rust / Mote (MB) | RAM nachher | Token Rust / Mote |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| Matrixprodukt, 16 Threads | 1630 | 248 | 6,58× | 6,13× | 29,5 / 18,5 | 18,5 | 742 / 105 |
+| Vorlagen füllen (Regex) | 4639 | 752 | 6,17× | 6,22× | 39,4 / 417 | 85,7 | 946 / 382 |
+| FASTQ zählen | 471 | 151 | 3,13× | 2,99× | 2,2 / < 0,3 | < 0,3 | 380 / 113 |
+| Sortieren | 470 | 169 | 2,78× | 2,60× | 7,9 / 6,0 | 6,0 | 372 / 75 |
+| Binärbäume aus Objekten | 3605 | 1482 | 2,43× | 2,65× | 67,5 / 1154 | 34,1 | 376 / 136 |
+| Rechner: Parser | 852 | 368 | 2,31× | 2,11× | 18,4 / 10,5 | 4,9 | 2101 / 882 |
+| Rechner: Interpreter | 1101 | 822 | 1,34× | 1,22× | 50,7 / 21,8 | 29,8 | 2742 / 1038 |
+| JSON schreiben | 435 | 371 | 1,17× | 1,20× | 13,2 / 132 | 52,6 | 536 / 263 |
+| Huffman-Dekodierung | 1090 | 931 | 1,17× | 1,36× | 8,6 / 406 | 25,4 | 1932 / 603 |
+| Brainfuck, rekursiv | 1908 | 1917 | 1,00× | 1,00× | 3,5 / 2,6 | 0,8 | 854 / 400 |
+| A*-Suche | 1403 | 1541 | 0,91× | 0,94× | 82,2 / 138 | 140 | 1153 / 445 |
+| Binärbäume in einer Liste | 562 | 695 | 0,81× | 0,85× | 27,6 / 64,0 | 64,0 | 485 / 180 |
+| Neuronales Netz | 1264 | 1727 | 0,73× | 0,74× | 3,8 / < 0,3 | < 0,3 | 1780 / 590 |
+| Labyrinth, Breitensuche | 1263 | 2657 | 0,48× | 0,42× | 180 / 980 | 786 | 2042 / 645 |
+| Burrows-Wheeler | 539 | 1797 | 0,30× | 0,56× | 7,3 / 19,9 | 27,3 | 1002 / 351 |
+| CRC32 bitweise | 334 | 1267 | 0,26× | 0,26× | 4,5 / 1,1 | 1,1 | 482 / 128 |
+| LZW-Dekodierung | 587 | 2283 | 0,26× | 1,06× | 8,9 / 5930 | 119 | 1211 / 338 |
+| **Geometrisches Mittel** | | | **1,19×** | **1,33×** | | | **3,06× weniger** |
+| Median | | | 1,17× | 1,20× | | | 2,85× weniger |
+
+- **Zwei Aufgaben sind nicht gleichwertig.** Mote hat keine regulären Ausdrücke, mein Programm sucht die Klammern direkt. Beim Matrixprodukt startet Rust 16 Threads auf 4 Kernen und darf Summen nicht umordnen, Mote rechnet mit einem Thread und SIMD. Ohne beide sind es 0,95× (Median 1,00×), nachher 1,08× (Median 1,06×).
+- CRC32: Der neuere LLVM in Rust erkennt die Bitschleife und ersetzt sie durch eine Tabelle. Mote nutzt LLVM 18, das kann es nicht.
+- Labyrinth: Rust legt die Zellen hintereinander ab, Mote hinter Verweisen.
+- LZW: Mote gab Texte, die in älteren Listen gespeichert waren, nie wieder frei. Das war der Anlass für den Umbau des Sammlers.
+- Beim Nachmessen lief die Maschine für beide Seiten schneller. Vergleichbar sind deshalb nur die Faktoren, nicht die Millisekunden.
+- Drei meiner Programme enthielten anfangs Fehler oder eine Form, die der Compiler nicht versteht. Ich habe sie laut Regel berichtigt, der Compiler blieb unverändert.
+- Die Programmgröße ist hier nicht vergleichbar, weil das Rust-Programm alle Aufgaben der Sammlung enthält. Mote liegt nachher zwischen 5 und 35 KB je Aufgabe.
+
+## Stand der Geschwindigkeit nach dem Umbau
+
+Diese Zahlen zeigen den Fortschritt. Unabhängig sind sie nicht, denn ich kannte die Aufgaben beim Optimieren.
+
+| Sammlung | vorher | jetzt |
+|---|--:|--:|
+| 43 bekannte Aufgaben, Mittel (Median) | 1,48× (1,00×) | 1,83× (1,11×) |
+| davon langsamer als Rust (unter 0,97×) | 18 | 11 |
+| 30 Alltagsprogramme, beide Fassungen von mir | nicht gemessen | 1,26×, langsamstes 0,86× |
+
+- Die beiden rekursiven Fibonacci-Aufgaben sind nicht enthalten. Mote ist dort 400- bis 800-mal schneller, weil LLVM nach dem Ausrollen doppelte Aufrufe streicht. Das ist ein Sonderfall.
+- Nach einem Neustart lief die Maschine schneller. Die Rust-Zeiten für „jetzt“ sind deshalb neu gemessen, immer im Wechsel mit Mote.
+- Deutlich langsamer als Rust bleiben: Ziffern von e (0,08×) und Pi (0,62×) wegen der Ganzzahlbibliothek, LRU-Cache (0,62×), Fannkuch (0,69×), Ähnliche Beiträge (0,71×), Intervall-Überdeckung (0,75×) und Brainfuck (0,76×).
+
+**Was sich geändert hat, jeweils allgemein:** Sammler mit zwei Generationen, große Speicherseiten ab 32 MB, Registerkachelung bei Matrizen, kleine unveränderliche Structs als Werte, Schleifen ohne Indexprüfung, Sortieren mit Erkennung vorhandener Ordnung, eigene Funktionen für exp, log und pow, Ausrollen kleiner Rekursionen.
+
+**Preis dafür:** Programme sind im Mittel rund 50 % größer, weil die Laufzeit jetzt auf Tempo übersetzt wird und mehr kann. Mit `--small` sind sie etwa halb so groß oder kleiner.
 
 ## Zweite Testrunde (unabhängig)
 
@@ -61,18 +115,20 @@ Nur die Spalte „unabhängig“ ist ein Beleg. Danach habe ich allgemeine Schw�
 
 ## Grenzen und Zielkonflikte
 
-- **Verweise statt eingebetteter Daten.** Listen von Structs liegen in Mote verstreut im Speicher, in Rust hintereinander. Das kostet bei großen Datenmengen Zeit und RAM (Intervall-Überdeckung). Es ist die wichtigste Baustelle für mehr Geschwindigkeit.
+- **Verweise statt eingebetteter Daten.** Listen von Structs liegen in Mote verstreut im Speicher, in Rust hintereinander. Das kostet bei großen Datenmengen Zeit und RAM (Intervall-Überdeckung). Das Labyrinth braucht dadurch 786 MB statt 180 MB. Es ist die wichtigste Baustelle für mehr Geschwindigkeit.
 - **RAM.** Programme mit wenig Daten sparen vor allem Rusts Grundbedarf von rund 2 MB. Bei drei datenreichen Aufgaben (Intervalle, Primzahlen, Ähnliche Beiträge) braucht Mote mehr.
-- **Größe.** Ein Hello World ohne Standardbibliothek ist in Rust mit 300 Byte kleiner als in Mote (672 Byte).
+- **Größe.** Ein Hello World ohne Standardbibliothek ist in Rust mit 300 Byte kleiner als in Mote (920 Byte, mit `--small` 776 Byte).
 - **Fließkommasummen** können in den letzten Stellen abweichen.
 - **Sicherheit.** Zugriff über `nil` stürzt ab. Rust schließt solche Fehler beim Übersetzen aus.
-- **Reife.** Der Compiler ist jung. Beim Testen fand ich mehrere stille Speicherfehler. Sie sind behoben, weitere sind möglich.
+- **Reife.** Der Compiler ist jung. Beim Testen fand ich mehrere stille Speicherfehler, den letzten beim Umbau des Sammlers. Sie sind behoben, weitere sind möglich.
 - **Fehlt ganz:** Threads, Netzwerk, reguläre Ausdrücke, Zufallszahlen. Vier der 18 Aufgaben der ersten Entwicklungssammlung (Regex, HTTP-Server, Koroutinen, secp256k1) sind nicht umgesetzt.
 - **RISC-V** funktioniert, aber ohne SIMD und nur im Emulator geprüft.
 
 ## Geprüft
 
-- 142 Testprogramme in fünf Konfigurationen, darunter eine, die an jedem Regionsende Speicher aufräumt
+- 156 Testprogramme in sieben Konfigurationen, davon drei, die den Sammler absichtlich ständig auslösen
+- 156 Sprachkonstrukte daraufhin, dass jeder Operand genau einmal ausgewertet wird
+- 300 Sortierfälle gegen Python
 - 45 von 45 Referenzausgaben der Entwicklungsaufgaben
 - mehrere Hundert zufällige Programme gegen Python, zuletzt ohne Abweichung
 - 3,2 Millionen Zahlenumwandlungen gegen die C-Bibliothek, keine falsch

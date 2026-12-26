@@ -22,6 +22,7 @@ typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; 
 #define TB (1ULL << 32)
 #define PB (1ULL << 34)
 #define PE (1ULL << 35)
+#define KB (7ULL << 32)                                               /* strings copied for containers older than the current region */
 
 #if defined(__x86_64__)
 static long sys(long n, long a, long b, long c, long d, long e, long f) {
@@ -133,11 +134,10 @@ typedef struct { u32 o, b; } Own; static Own *const pl = (Own *)(SB + (1ULL << 3
 #ifndef MLIM
 #define MLIM (NUR > 1 ? 8ULL << 20 : 1ULL)
 #endif
-#define KB (7ULL << 32)                                               /* strings copied for containers older than the current region */
 u64 rt_st = 0, rt_s0 = ~0ULL; static u64 rs0, pl0, k0, kp = KB, mlim, gk0, gk1; static u8 full; static i64 pal, pa0;                 /* bytes in P now, and when the region was last examined */
 #define KONLY 0x80000000u                                             /* recorded container that received kept strings only, nothing from T */
 typedef struct { u64 rm, pin, acc, rsb, thr, plb, rs0, st, k0, mlim, pl0, pa0; } Reg; static u32 rdepth;
-COLD static void heap(void) { sys(MMAP, TB - 65536, SE - TB + 65536, 3, 0x4032, -1, 0); }             /* readable margin in front: kernels load whole vectors around array ends */
+COLD static void heap(void) { sys(MMAP, TB - 65536, SE - TB + 65536, 3, 0x4032, -1, 0); sys(MADVISE, TB + (32 << 20), PB - TB - (32 << 20), 14, 0, 0, 0); sys(MADVISE, PB + (32 << 20), KB - PB - (32 << 20), 14, 0, 0, 0); }             /* readable margin in front: kernels load whole vectors around array ends */
 COLD static void huge(u64 p, u64 n) { u64 a = (p + 4095) & ~4095ULL; sys(MADVISE, a, (p + n - a) & ~4095ULL, 14, 0, 0, 0); }
 HOT u64 talloc(u64 n) { u64 p = (hp + 7) & ~7ULL; hp = p + ((n + 7) & ~7ULL); if (__builtin_expect(n >= 8 << 20, 0)) { if (hp > PB - 65536) rt_trap(3); huge(p, n); } return p; }
 COLD void rt_hugeat(void *p, u64 n) { huge((u64)p, n); }
