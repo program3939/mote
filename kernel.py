@@ -17,7 +17,9 @@ class K(lanes.Gen):
         s.sc, s.given, s.node, s.outs = scalars, arrays, node, outs
         for n, (k, lo, hi) in scalars.items(): s.vt[n] = (k, lo, hi)
         for n, g in arrays.items(): a = s.arrs[n] = lanes.Arr(); a.ek, a.lo, a.hi, a.dims = g['ek'], g['lo'], g['hi'], [d if isinstance(d, int) else None for d in g['dims']]
-    def aty(s, a): return s.given[a]['ty']
+    def aty(s, a):
+        if a not in s.given: raise No('table')
+        return s.given[a]['ty']
     def isbit(s, a): return False
     def static(s, a): return False
     def ptr(s, a, alt=False): return f'%p.{s.given[a]["n"]}'
@@ -42,7 +44,7 @@ class K(lanes.Gen):
         if r is not None: rt = 'double' if r.k == 'f' else 'i64'; s.e(f'ret {rt} {s.tof(r) if rt == "double" else s.cast(r, 64)}')
         else: s.e('ret void')
         s.ret = rt; al = [f'  {k} = alloca {t}, align {a}' for k, (t, a) in s.alloc.items()]
-        return '\n'.join([f'define internal fastcc {rt} @{name}({", ".join(ps)}) noinline #0 {{', 'start:']+al+['  br label %entry', 'entry:']+s.out+['}'])
+        return '\n'.join([f'define internal {s.o.cc} {rt} @{name}({", ".join(ps)}) noinline #0 {{', 'start:']+al+['  br label %entry', 'entry:']+s.out+['}'])
     def gen(s, name):
         for s.round in range(70):
             s.changed = False; t = s.body(name)
@@ -308,7 +310,7 @@ def kernel(g, e, h=None, ptr=None, rec=None):
         if l not in g.glob: g.glob.append(l)
     for l in k.decl: g.decl.setdefault(l[l.index('@')+1:l.index('(', l.index('@'))], l)
     if any('@rt_' in l for l in k.decl): g.heap = True
-    call = f'call fastcc {k.ret} @{name}({", ".join(vals)})'
+    call = f'call {g.o.cc} {k.ret} @{name}({", ".join(vals)})'
     if ok is None:
         if k.ret == 'void': g.e(call); return True
         r = g.op(call); return g.val(r, C('f')) if k.ret == 'double' else g.val(r, C('i', 63))

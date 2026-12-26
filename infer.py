@@ -68,7 +68,7 @@ def split(body, keep, params):
                 for n in new: n.a = (u,)
                 refs[v] = [n for n in refs[v] if n.a[0] == v]; refs[u] = new; multi[u] = sum(1 for n in new if id(n) in defs)
             if st.k == 'if': block(st.a[1], loops); block(st.a[2], loops)
-            elif st.k in ('for', 'while'): block(st.a[1], loops+[st.a[1]])
+            elif st.k in ('for', 'while'): block(st.a[1], loops+[([st.a[0]] if st.k == 'while' else [])+st.a[1]])                      # the condition is read again after every round
     defs = {id(t) for n in walk(body) if n.k == 'set' for t in names(n)}; multi = {}
     for n in order:
         if id(n) in defs: multi[n.a[0]] = multi.get(n.a[0], 0)+1
@@ -548,6 +548,10 @@ class Infer:
         if f == 'write': want('S', 'S'); return V()
         if f == 'exit': want('i'); return V()
         if f == 'flush': want(); return V()
+        if f == 'run': want('L'); s.flow(c[0].a[0], S(), e) if c[0].k == 'L' else None; return I(63)       # other programs, the environment, files
+        if f in ('env', 'warn'): want('S'); return S() if f == 'env' else V()
+        if f in ('has', 'drop'): want('S'); return I(1)
+        if f == 'exepath': want(); return S()
         if f == 'bytes': want('L'); return S()                                     # list of byte values -> string
         if f == 'bits': want('f'); return I(63)
         if f == 'mulhi': want('i', 'i'); return I(63)

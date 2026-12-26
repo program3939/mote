@@ -7,7 +7,7 @@ from kernel import kernel, work
 CMPI = {'==': 'eq', '!=': 'ne', '<': 'slt', '<=': 'sle', '>': 'sgt', '>=': 'sge'}
 CMPF = {'==': 'oeq', '!=': 'une', '<': 'olt', '<=': 'ole', '>': 'ogt', '>=': 'oge'}
 FAST = 'reassoc nsz contract'                     # only inside reductions, whose order is unspecified
-ALLOC = {'str', 'chr', 'split', 'join', 'replace', 'upper', 'lower', 'sort', 'rev', 'copy', 'keys', 'vals', 'read', 'bytes'}
+ALLOC = {'str', 'chr', 'split', 'join', 'replace', 'upper', 'lower', 'sort', 'rev', 'copy', 'keys', 'vals', 'read', 'bytes', 'env', 'exepath'}
 def fl(x): return '0x%016X' % pystruct.unpack('<Q', pystruct.pack('<d', float(x)))[0]
 
 class V:
@@ -30,11 +30,13 @@ class Gen:
             s.reach[id(i)] = i; todo += i.calls.values()
         insts = list(s.reach.values()); s.gdir = set(); s.valuestructs(insts); s.mutations(insts); s.constants(insts); s.direct(insts); s.analyse(insts)
         for i in insts: s.function(i)
+        if s.gcol: s.collectall()
         s.typetable()
         at = f'"target-cpu"="{s.o.cpu}" "target-features"="{s.o.feat}" "prefer-vector-width"="{s.o.vb*8}" "min-legal-vector-width"="{s.o.vb*8}"'
         s.glob += [f'@g.{n} = internal global {s.lt(F(s.inf.main.vars[n]))} {s.zero(F(s.inf.main.vars[n]))}' for n in sorted(s.inf.shared) if n in s.inf.main.vars]
         s.glob += [f'{q} = internal global i32 0' for q in sorted(s.gviews)]+['@nilhdr = internal constant [4 x i32] zeroinitializer, align 8']
-        return '\n'.join([f'target triple = "{s.o.triple}"', '@H = external global [0 x i8]']+s.glob+s.funs+sorted(s.decl.values())+[f'attributes #0 = {{ nounwind {at} }}', f'attributes #1 = {{ nounwind minsize optsize {at} }}', 'attributes #2 = { cold noreturn nounwind }', f'attributes #3 = {{ nounwind "target-cpu"="{s.o.cpu}" "target-features"="{s.o.feat}" "prefer-vector-width"="{min(s.o.vb*8, 256)}" }}']+s.md)+'\n'
+        if s.o.win: at = 'noredzone '+at; s.md.append(f'!{len(s.md)} = !{{i64 0, i64 2147483648}}')              # the handler that provides memory runs on the same stack; H is a plain number, not relative to the code
+        return '\n'.join([f'target triple = "{s.o.triple}"', '@H = external global [0 x i8]'+(f', !absolute_symbol !{len(s.md)-1}' if s.o.win else '')]+s.glob+s.funs+sorted(s.decl.values())+[f'attributes #0 = {{ nounwind {at} }}', f'attributes #1 = {{ nounwind minsize optsize {at} }}', 'attributes #2 = { cold noreturn nounwind }', f'attributes #3 = {{ nounwind {"noredzone " if s.o.win else ""}"target-cpu"="{s.o.cpu}" "target-features"="{s.o.feat}" "prefer-vector-width"="{min(s.o.vb*8, 256)}" }}']+s.md)+'\n'
     def valuestructs(s, insts):
         """small structs whose fields are never assigned, that are never nil and never compared, are values: they live inside lists,
         maps, other structs and registers instead of behind a reference"""
@@ -77,7 +79,7 @@ class Gen:
             ch = False
             for i in insts:
                 if not i.alloc and s.allocs(i, i.f['body']): i.alloc = ch = True
-        for i in insts: i.quiet = not any(n.k == 'expr' or n.k == 'call' and id(n) not in i.calls and n.a[0] in ('put', 'bytes', 'write', 'exit', 'read') for n in walk(i.f['body']))
+        for i in insts: i.quiet = not any(n.k == 'expr' or n.k == 'call' and id(n) not in i.calls and n.a[0] in ('put', 'bytes', 'write', 'exit', 'read', 'run', 'env', 'has', 'drop', 'warn') for n in walk(i.f['body']))
         ch = True
         while ch:
             ch = False
@@ -224,8 +226,9 @@ class Gen:
         if n not in s.alloca: s.alloca[n] = ty
         return n
     def call(s, ret, name, *args, cc=''):
-        if name not in s.decl and not cc: s.decl[name] = f'declare {ret} @{name}({", ".join(s.aty(a) for a in args)})'+(' #2' if name == 'rt_trap' else '')
-        x = f'call {cc}{ret} @{name}({", ".join(args)})'
+        rt = s.o.pair if name == 'rt_mocc' else ''
+        if name not in s.decl and not cc: s.decl[name] = f'declare {rt}{ret} @{name}({", ".join(s.aty(a) for a in args)})'+(' #2' if name == 'rt_trap' else '')
+        x = f'call {cc or rt}{ret} @{name}({", ".join(args)})'
         if name.startswith('rt_'): s.heap = True
         if ret == 'void': return s.e(x)
         r = s.op(x)
@@ -386,11 +389,11 @@ class Gen:
         for (ln, kind), l in s.traps.items(): s.lbl(l); s.call('void', 'rt_trap', f'i64 {ln << 4 | kind}'); s.e('unreachable')
         al = [f'  {k} = alloca {t}, align {16 if t[0] == "[" else 8}' for k, t in s.alloca.items()]
         zi = [f'  store {t} {"0" if t[0] == "i" else fl(0) if t == "double" else "zeroinitializer"}, ptr {k}' for k, t in s.alloca.items() if k.startswith('%v.')]
-        sig = f'define void @mote_main() {"#1" if s.o.small else "#3"} {{' if s.ismain else f'define internal fastcc {ret} @f.{i.name}({", ".join(ps)}) {"#3" if (i.hot or i.loops) and not s.o.small else "#1"} {{'
+        sig = f'define void @mote_main() {"#1" if s.o.small else "#3"} {{' if s.ismain else f'define internal {s.o.cc} {ret} @f.{i.name}({", ".join(ps)}) {"#3" if (i.hot or i.loops) and not s.o.small else "#1"} {{'
         text = '\n'.join([sig, 'start:']+al+zi+['  br label %entry', 'entry:']+s.clean(s.out)+['}']); s.funs += [text] if s.ismain else s.unfold(i, text)
     def unfold(s, i, text):
         """a small recursive function is inlined into itself a few times: fewer calls, and conditions known from the outer level fall away"""
-        me = f'@f.{i.name}('; c = text.count('call fastcc')-sum(1 for l in text.split('\n') if 'call fastcc' in l and me not in l); n = text.count('\n')
+        me = f'@f.{i.name}('; cc = 'call '+s.o.cc; c = text.count(cc)-sum(1 for l in text.split('\n') if cc in l and me not in l); n = text.count('\n')
         if s.o.small or not c or s.freg or i.loops or not i.hot: return [text]
         lv, total = 0, n
         while lv < 3 and total+n*c**(lv+1) <= 1200: lv += 1; total += n*c**lv
@@ -537,7 +540,7 @@ class Gen:
         if len(ix) > 1: return False
         if st.k == 'if': return not s.refs(n, st.a[0]) and s.born(n, st.a[1]) and s.born(n, st.a[2])
         if st.k in ('for', 'while'):
-            if st.k == 'for' and any(n == g.a[0] or n in g.a[0] for g in st.a[0] if g.k in ('rng', 'each')): return True
+            if st.k == 'for' and any(n == g.a[0] if g.k == 'rng' else n in g.a[0] for g in st.a[0] if g.k in ('rng', 'each')): return True
             return not s.refs(n, st.a[0]) and s.born(n, st.a[1])
         return False
     def local_to(s, n, body):
@@ -575,15 +578,24 @@ class Gen:
     def hasref(s, c): c = F(c); return c.k in REF+('S',) or c.k == 'T' and any(s.hasref(x) for x in c.a)
     def collect(s, body, ret=None):
         """evacuate the survivors of a region"""
-        s.call('void', 'rt_cbegin'); ps, cs = s.roots(body)
-        for n in sorted(s.inf.shared):
-            c = F(s.inf.main.vars.get(n))
-            if s.hasref(c): ps.append(f'@g.{n}'); cs.append(c)
+        s.call('void', 'rt_cbegin'); ps, cs = s.roots(body); gs = [n for n in sorted(s.inf.shared) if s.hasref(s.inf.main.vars.get(n))]; many = len(gs) > 4
+        if not many: ps += [f'@g.{n}' for n in gs]; cs += [F(s.inf.main.vars[n]) for n in gs]
         for p, c in zip(ps, cs): s.e(f'store {s.lt(c)} {s.move(s.op(f"load {s.lt(c)}, ptr {p}"), c)}, ptr {p}')
-        r = s.move(ret.r, ret.t) if ret is not None else None; s.call('void', 'rt_cend')
+        r = s.move(ret.r, ret.t) if ret is not None else None
+        if many: s.gcol = gs; s.e(f'call {s.o.cc} void @gl.collect()')
+        else: s.call('void', 'rt_cend')
         for p, c in zip(ps, cs):
             if s.stable(c, p): s.keepview(p, s.op(f'load i32, ptr {p}'), c)
         return r
+    gcol = ()
+    def collectall(s):
+        """with many global variables their part of every collection, and its end, is one function"""
+        s.i = s.inf.main; s.t = 0; s.viewof = {}; s.alive = set(); s.out = []; vs = [(f'@g.{n}', F(s.inf.main.vars[n])) for n in s.gcol]
+        for p, c in vs: s.e(f'store {s.lt(c)} {s.move(s.op(f"load {s.lt(c)}, ptr {p}"), c)}, ptr {p}')
+        s.call('void', 'rt_cend')
+        for p, c in vs:
+            if s.stable(c, p): s.keepview(p, s.op(f'load i32, ptr {p}'), c)
+        s.funs.append('\n'.join([f'define internal {s.o.cc} void @gl.collect() noinline #1 {{']+s.out+['  ret void', '}']))
     def move(s, r, c):
         c = F(c)
         if c.k == 'T':
@@ -1522,7 +1534,7 @@ class Gen:
         h = s.call('i32', 'rt_list', 'i64 0', f'i64 {z}'); s.bindrec(e, h); r = s.enter(e, [N('expr', [b])]); s.gens(gs, lambda nx: s.push(h, s.bodyx(b), t), b, r); s.leave(r); return V('h', h, t)
     def pure(s, e):
         """can be evaluated twice: no user function, no reading, nothing taken away"""
-        return not any(n.k in ('block', 'set', 'aug') or n.k == 'call' and (id(n) in s.i.calls or n.a[0] in ('pop', 'read', 'put')) or n.k == 'var' and n.a[0] in ('line', 'lines', 'words', 'ints', 'input', 'time') and not s.isvar(s.i, n.a[0]) for n in walk(e))
+        return not any(n.k in ('block', 'set', 'aug') or n.k == 'call' and (id(n) in s.i.calls or n.a[0] in ('pop', 'read', 'put', 'run', 'env', 'has', 'drop', 'warn', 'exepath')) or n.k == 'var' and n.a[0] in ('line', 'lines', 'words', 'ints', 'input', 'time') and not s.isvar(s.i, n.a[0]) for n in walk(e))
     nokern = 0
     def reaches(s, i, goal):
         seen, todo = set(), list(i.calls.values())
@@ -1622,7 +1634,7 @@ class Gen:
                 q = [s.elem(N('idx', args[0], [y], ln=e.ln)) for y in args[1:]]; x, y = (s.loadp(p, c) for _, p, c in q); s.storep(q[0][1], y, q[0][2]); s.storep(q[1][1], x, q[1][2]); return VOID
         if id(e) in s.i.calls:
             i = s.i.calls[id(e)]; vs = [s.conv(s.ex(x), c) for x, c in zip(args, i.ps)]; rt = s.lt(i.ret) if F(i.ret).k not in ('V', None) else 'void'
-            r = s.call(rt, f'f.{i.name}', *[f'{s.lt(c)} {v}' for v, c in zip(vs, i.ps)], cc='fastcc '); return VOID if rt == 'void' else s.val(r, i.ret)
+            r = s.call(rt, f'f.{i.name}', *[f'{s.lt(c)} {v}' for v, c in zip(vs, i.ps)], cc=s.o.cc+' '); return VOID if rt == 'void' else s.val(r, i.ret)
         if f in s.vals:
             c = F(t); r = 'zeroinitializer'
             for j, x in enumerate(args): v = s.ex(x); r = s.op(f'insertvalue {s.lt(c)} {r}, {s.lt(c.a[j])} {s.conv(v, c.a[j])}, {j}')
@@ -1642,6 +1654,8 @@ class Gen:
         if f == 'join' and args[0].k == 'comp':
             r = s.joined(*args)
             if r: return r
+        if f == 'put' and args[0].k == 'call' and args[0].a[0] == 'chr' and id(args[0]) not in s.i.calls: s.call('void', 'rt_char', f'i32 {s.op(f"trunc i64 {s.i64(s.ex(args[0].a[1][0]))} to i32")}'); return VOID
+        if f == 'put': s.write([(args[0], '')]) if args[0].k not in ('fmt', 'str') else s.write(args[0].a[0] if args[0].k == 'fmt' else [args[0].a[0]]); return VOID
         v = [s.ex(x) for x in args]; ln = f'i64 {e.ln}'; S1 = lambda r: V('S', r, SC); B = lambda r: V('b', r, C('i', 1)); fd = C('f')
         if f == 'len':
             x = v[0]; c = F(x.t) if x.t else SC
@@ -1693,12 +1707,15 @@ class Gen:
         if f in ('keys', 'vals'):
             c = F(v[0].t); ec = F(t.a[0]); n = s.mlen(v[0].r); h = s.call('i32', 'rt_list', f'i64 {n}', f'i64 {s.st(ec)[1]}'); off = s.koff(c.a[0]) if f == 'keys' else s.kwords(c.a[0])
             s.eachslot(v[0].r, c, lambda i, q: s.storep(s.at(s.hdr(h, 0), i, ec), s.loadv(q, c.a[f == 'vals'], off), ec)); return V('h', h, t)
-        if f == 'put' and args[0].k == 'call' and args[0].a[0] == 'chr' and id(args[0]) not in s.i.calls: s.call('void', 'rt_char', f'i32 {s.op(f"trunc i64 {s.i64(s.ex(args[0].a[1][0]))} to i32")}'); return VOID
-        if f == 'put': s.write([(args[0], '')]) if args[0].k not in ('fmt', 'str') else s.write(args[0].a[0] if args[0].k == 'fmt' else [args[0].a[0]]); return VOID
         if f == 'read': return S1(s.call('i64', 'rt_read', f'i64 {v[0].r}', ln))
         if f == 'write': s.call('void', 'rt_write', f'i64 {v[0].r}', f'i64 {v[1].r}', ln); return VOID
         if f == 'exit': s.call('void', 'rt_exit', f'i64 {s.i64(v[0])}'); return VOID
         if f == 'flush': s.call('void', 'rt_flush'); return VOID
+        if f == 'run': return V('i', s.call('i64', 'rt_run', f'i32 {v[0].r}'), I)
+        if f == 'env': return S1(s.call('i64', 'rt_env', f'i64 {v[0].r}'))
+        if f == 'exepath': return S1(s.call('i64', 'rt_exepath'))
+        if f == 'warn': s.call('void', 'rt_warn', f'i64 {v[0].r}'); return VOID
+        if f in ('has', 'drop'): return V('i', s.call('i64', 'rt_'+f, f'i64 {v[0].r}'), I)
         if f == 'bytes': return S1(s.call('i64', 'rt_bytes', f'i32 {v[0].r}', f'i64 {s.st(F(v[0].t).a[0])[1]}'))
         if f == 'bits': return V('i', s.op(f'bitcast double {s.conv(v[0], fd)} to i64'), I)
         if f == 'mulhi': return V('i', s.op(f'trunc i128 {s.op(f"lshr i128 {s.op(f"mul i128 {s.op(f"zext i64 {s.i64(v[0])} to i128")}, {s.op(f"zext i64 {s.i64(v[1])} to i128")}")}, 64")} to i64'), I)

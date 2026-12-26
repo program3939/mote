@@ -10,6 +10,13 @@
    growing until it exceeds a threshold; then the survivors are copied together, starting from those variables
    and from the older objects that a write barrier recorded.  No stack maps, no pauses outside loop boundaries.
    Strings are values: address | length << 35. */
+#ifdef NATIVE
+/* Windows: the few symbols that link-time optimisation cannot take from bitcode, compiled separately.
+   H: heap references are relative to address 0, like --defsym on Linux.  _fltused: the compiler asks for it when a program uses floats.
+   __chkstk: touches every page of a large stack frame (size in rax), because Windows extends the stack one page at a time.
+   margin: follows the image, see rt_alloc */
+__asm__(".globl H\nH = 0\n.globl _fltused\n_fltused = 0\n.section .text,\"xr\",one_only,__chkstk\n.globl __chkstk\n__chkstk: push %rcx\n push %rax\n lea 24(%rsp),%rcx\n1: cmp $4096,%rax\n jb 2f\n sub $4096,%rcx\n test %rcx,(%rcx)\n sub $4096,%rax\n jmp 1b\n2: sub %rax,%rcx\n test %rcx,(%rcx)\n pop %rax\n pop %rcx\n ret\n.section .bss$zzz,\"bw\",one_only,margin\n.globl margin\nmargin: .zero 512\n");
+#else
 typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; typedef unsigned long long u64; typedef long long i64; typedef __SIZE_TYPE__ uz;
 #define COLD __attribute__((minsize, noinline))
 #ifdef SMALL
@@ -25,7 +32,26 @@ typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; 
 #define PE (1ULL << 35)
 #define KB (7ULL << 32)                                               /* strings copied for containers older than the current region */
 
-#if defined(__x86_64__)
+#ifdef _WIN32
+/* Windows, see "Windows" in docs/ARCHITECTURE.md.  Everything that crosses the border to the system lives here and in the os* functions below */
+#ifndef __x86_64__
+#error "Windows is supported on x86-64 only"
+#endif
+#define WINAPI(r) __declspec(dllimport) r
+typedef void *HANDLE; typedef u16 wch; typedef struct { struct { u32 code, flags; void *next, *addr; u32 n; u64 info[15]; } *rec; void *ctx; } Exc;
+WINAPI(HANDLE) GetStdHandle(u32); WINAPI(int) ReadFile(HANDLE, void *, u32, u32 *, void *); WINAPI(int) WriteFile(HANDLE, const void *, u32, u32 *, void *); WINAPI(u32) GetFileType(HANDLE);
+WINAPI(int) GetConsoleMode(HANDLE, u32 *); WINAPI(int) ReadConsoleW(HANDLE, wch *, u32, u32 *, void *); WINAPI(int) WriteConsoleW(HANDLE, const wch *, u32, u32 *, void *);
+WINAPI(HANDLE) CreateFileW(const wch *, u32, u32, void *, u32, u32, HANDLE); WINAPI(int) CloseHandle(HANDLE); WINAPI(const wch *) GetCommandLineW(void);
+WINAPI(int) MultiByteToWideChar(u32, u32, const u8 *, int, wch *, int); WINAPI(int) WideCharToMultiByte(u32, u32, const wch *, int, u8 *, int, void *, void *);
+WINAPI(void *) VirtualAlloc(void *, uz, u32, u32); WINAPI(int) VirtualFree(void *, uz, u32); WINAPI(void *) AddVectoredExceptionHandler(u32, i64 (*)(Exc *));
+WINAPI(int) QueryPerformanceCounter(i64 *); WINAPI(int) QueryPerformanceFrequency(i64 *); WINAPI(__attribute__((noreturn)) void) ExitProcess(u32);
+/* a pair of numbers is returned in registers, as on Linux */
+#define PAIR __attribute__((sysv_abi))
+#else
+#define PAIR
+#endif
+#if defined(_WIN32)
+#elif defined(__x86_64__)
 static long sys(long n, long a, long b, long c, long d, long e, long f) {
   register long r10 __asm__("r10") = d, r8 __asm__("r8") = e, r9 __asm__("r9") = f; long r;
   __asm__ volatile("syscall" : "=a"(r) : "a"(n), "D"(a), "S"(b), "d"(c), "r"(r10), "r"(r8), "r"(r9) : "rcx", "r11", "memory"); return r; }
@@ -86,10 +112,44 @@ HOT void copy(u8 *d, const u8 *s, u64 n) {                          /* short cop
   if (n > 16) { v16 a = *(const v16 *)s, b = *(const v16 *)(s + n - 16); *(v16 *)d = a; *(v16 *)(d + n - 16) = b; return; }
   tiny(d, s, n); }
 
+/* ---- the operating system: files 0 to 2 are standard input, output and error */
+#ifndef _WIN32
+/* macros and not functions: --small would keep a function of its own for each of them */
+#define osread(f, p, n) sys(READ, f, (long)(p), n, 0, 0, 0)
+#define oswrite(f, p, n) sys(WRITE, f, (long)(p), n, 0, 0, 0)
+#define osopen(q, n, wr) sys(OPENAT, -100, (long)(q), (wr) ? 577 : 0, (wr) ? 0644 : 0, 0, 0)
+#define osclose(f) sys(CLOSE, f, 0, 0, 0, 0, 0)
+#define osexit(c) for (;;) sys(EXIT, c, 0, 0, 0, 0, 0)
+#define IFTTY(x) { u8 st[256]; st[24] = 0; if (!sys(FSTAT, 0, (long)st, 0, 0, 0, 0) && (*(u32 *)(st + 24) & 0170000) == 0020000) x; }
+#define osclock() ({ i64 t[2]; sys(CLOCK, 1, (long)t, 0, 0, 0, 0); t[0] + t[1] * 1e-9; })
+#define osfree(p, n) sys(MADVISE, p, n, 4, 0, 0, 0)                               /* gives memory back, it reads as zeros afterwards */
+#else
+#define FH(f) ((u64)(f) < 3 ? GetStdHandle(-10 - (u32)(f)) : (HANDLE)(f))         /* handles are multiples of 4 */
+HOT __attribute__((noreturn)) void osexit(i64 c) { ExitProcess(c); }
+/* a console takes UTF-16, so its code page stays as it is; the bytes of an unfinished character wait for the rest */
+COLD static void conout(HANDLE h, const u8 *p, i64 n) { static u8 b[1024]; static u32 k; wch o[1024]; u32 x; while (n > 0) { u32 m = n < 1024 - k ? n : 1024 - k, i = 1; memcpy(b + k, p, m); p += m; n -= m; k += m;
+  while (i < 4 && i < k && (b[k - i] & 0xC0) == 0x80) i++; u8 c = b[k - i]; u32 e = i < (c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1) ? k - i : k; WriteConsoleW(h, o, MultiByteToWideChar(65001, 0, b, e, o, 1024), &x, 0); k -= e; memcpy(b, b + e, k); } }
+/* a reader that has gone away ends the program, as SIGPIPE does on Linux */
+COLD static i64 oswrite(i64 f, const void *p, i64 n) { HANDLE h = FH(f); u32 k = 0; if (GetConsoleMode(h, &k)) { conout(h, p, n); return n; } if (WriteFile(h, p, n, &k, 0)) return k; if (GetFileType(h) == 3) osexit(141); return -1; }
+/* a line from the keyboard as UTF-8; Ctrl+Z at its start ends the input */
+COLD static i64 conin(HANDLE h, u8 *p, i64 n) { static wch w[1024]; static u8 b[3072]; static u32 i, k, hold, end; if (i == k) { if (end || !ReadConsoleW(h, w + hold, 1024 - hold, &k, 0) || !k || w[0] == 26) { end = 1; i = k = 0; return 0; } k += hold; if (k > 1 && w[k - 2] == 13 && w[k - 1] == 10) w[--k - 1] = 10; hold = k == 1024 && w[1023] >> 10 == 0x36; i = 0; k = WideCharToMultiByte(65001, 0, w, k - hold, b, 3072, 0, 0); w[0] = w[1023]; }
+  if (n > k - i) n = k - i; memcpy(p, b + i, n); i += n; return n; }
+COLD static int oscommit(u64 p, u64 n);
+/* the system does not trigger the handler below for its own accesses, so heap memory has to be there before it reads into it.  Zero bytes from a pipe are an empty message, not its end */
+COLD static i64 osread(i64 f, void *p, i64 n) { HANDLE h = FH(f); u32 k; if (n > 1 << 20) n = 1 << 20;
+#ifdef HEAP
+  if ((u64)p >= TB) oscommit((u64)p, n);
+#endif
+  if (!f && GetConsoleMode(h, &k)) return conin(h, p, n); while (ReadFile(h, p, n, &k, 0)) if (k || GetFileType(h) != 3) return k; return 0; }
+#define IFTTY(x) { if (GetFileType(FH(0)) == 2) x; }
+COLD static double osclock(void) { i64 t, q; QueryPerformanceCounter(&t); QueryPerformanceFrequency(&q); return t / q + (double)(t % q) / q; }
+HOT void osclose(i64 f) { CloseHandle((HANDLE)f); }
+#endif
+
 /* ---- output through one static buffer; the same writers build strings in memory */
 #define OB 8192
 static u8 ob[OB + 64]; static u8 *w = ob, *we = ob + OB;            /* write position and limit of the current sink */
-COLD static void flushto(u8 *p, i64 n) { while (n > 0) { long k = sys(WRITE, 1, (long)p, n, 0, 0, 0); if (k <= 0) return; p += k; n -= k; } }
+COLD static void flushto(u8 *p, i64 n) { while (n > 0) { i64 k = oswrite(1, p, n); if (k <= 0) return; p += k; n -= k; } }
 COLD void rt_flush(void) { flushto(ob, w - ob); w = ob; }
 HOT void room(u32 n) { if (__builtin_expect(w + n > we, 0)) rt_flush(); }
 void rt_char(int c) { room(1); *w++ = c; }
@@ -112,11 +172,11 @@ COLD void rt_strw(u64 s, i64 width, int left) { padded(SP(s), SN(s), width, ' ',
 COLD void rt_numw(i64 v, i64 width, int fill, int base) { u8 b[72], *e = b + 72, *p = e; u64 u = base == 10 && v < 0 ? -(u64)v : v; int up = base == 17; if (up) base = 16;
   do { u32 d = u % base; *--p = d < 10 ? '0' + d : (up ? 'A' : 'a') + d - 10; } while (u /= base); if (v < 0 && base == 10) *--p = '-'; padded(p, e - p, width, fill, 0); }
 
-COLD __attribute__((noreturn)) void rt_exit(i64 c) { if (we == ob + OB) rt_flush(); for (;;) sys(EXIT, c, 0, 0, 0, 0, 0); }
+COLD __attribute__((noreturn)) void rt_exit(i64 c) { if (we == ob + OB) rt_flush(); osexit(c); }
 static const char *const why[] = {"index out of range", "not a number", "division by zero", "value out of range", "empty list", "cannot open file", "end of input"};
 static u8 *sw, *swe;                                                /* string building: redirect the writers into T */
 COLD __attribute__((noreturn)) void rt_trap(i64 code) { if (we != ob + OB) w = sw; rt_flush(); w = ob; we = ob + OB; static const char m[] = "error in line "; rt_puts(MK(m, 14)); rt_num(code >> 4); rt_puts(MK(": ", 2));
-  const char *s = why[code & 15]; int n = 0; while (s[n]) n++; rt_puts(MK(s, n)); rt_char('\n'); u8 *p = ob; sys(WRITE, 2, (long)p, w - p, 0, 0, 0); w = ob; for (;;) sys(EXIT, 101, 0, 0, 0, 0, 0); }
+  const char *s = why[code & 15]; int n = 0; while (s[n]) n++; rt_puts(MK(s, n)); rt_char('\n'); u8 *p = ob; oswrite(2, p, w - p); w = ob; osexit(101); }
 
 /* ---- arenas and regions */
 #define INL __attribute__((always_inline))
@@ -138,14 +198,30 @@ typedef struct { u32 o, b; } Own; static Own *const pl = (Own *)(SB + (1ULL << 3
 u64 rt_st = 0, rt_s0 = ~0ULL; static u64 rs0, pl0, k0, kp = KB, mlim, gk0, gk1; static u8 full; static i64 pal, pa0;                 /* bytes in P now, and when the region was last examined */
 #define KONLY 0x80000000u                                             /* recorded container that received kept strings only, nothing from T */
 typedef struct { u64 rm, pin, acc, rsb, thr, plb, rs0, st, k0, mlim, pl0, pa0; } Reg; static u32 rdepth;
+#ifdef _WIN32
+/* Windows has no memory that appears by itself: the range is only reserved, and the first access to a piece of it lands in this handler, which makes the piece usable */
+#define PIECE (1ULL << 20)
+COLD static int oscommit(u64 p, u64 n) { u64 a = p & ~(PIECE - 1), e = (p + n + PIECE - 1) & ~(PIECE - 1); return VirtualAlloc((void *)a, e - a, 0x1000, 4) != 0; }
+COLD __attribute__((noreturn)) static void nomem(const char *s) { if (we != ob + OB) w = sw; rt_flush(); int n = 0; while (s[n]) n++; oswrite(2, s, n); osexit(101); }
+COLD static i64 onfault(Exc *x) { u64 a = x->rec->info[1]; if (x->rec->code != 0xC0000005u || a - TB >= SE - TB) return 0; if (!oscommit(a, 1)) nomem("error: out of memory\n"); return -1; }
+COLD static void heap(void) { if (!VirtualAlloc((void *)(TB - 65536), SE - TB + 65536, 0x2000, 4)) nomem("error: address range is not free\n"); VirtualAlloc((void *)(TB - 65536), PIECE + 65536, 0x1000, 4); AddVectoredExceptionHandler(1, onfault); }
+HOT void osfree(u64 p, u64 n) { VirtualFree((void *)p, n, 0x4000); }
+HOT void huge(u64 p, u64 n) {}
+#else
 COLD static void heap(void) { sys(MMAP, TB - 65536, SE - TB + 65536, 3, 0x4032, -1, 0); sys(MADVISE, TB + (32 << 20), PB - TB - (32 << 20), 14, 0, 0, 0); sys(MADVISE, PB + (32 << 20), KB - PB - (32 << 20), 14, 0, 0, 0); }             /* readable margin in front: kernels load whole vectors around array ends */
 COLD static void huge(u64 p, u64 n) { u64 a = (p + 4095) & ~4095ULL; sys(MADVISE, a, (p + n - a) & ~4095ULL, 14, 0, 0, 0); }
+#endif
 HOT u64 talloc(u64 n) { u64 p = (hp + 7) & ~7ULL; hp = p + ((n + 7) & ~7ULL); if (__builtin_expect(n >= 8 << 20, 0)) { if (hp > PB - 65536) rt_trap(3); huge(p, n); } return p; }
 COLD void rt_hugeat(void *p, u64 n) { huge((u64)p, n); }
 /* work space of kernels, with room for vector overshoot.  Wavefront kernels also read up to 256 bytes around their operands, which may
    be constants or static arrays at either end of the program image: map the neighbouring pages */
+#ifdef _WIN32
+extern u8 margin[];
+void *rt_alloc(i64 n) { __asm__ volatile("" :: "r"(margin));                    /* headers in front of the image, this behind it */
+#else
 extern u8 _end[]; static u8 margins;
 void *rt_alloc(i64 n) { if (!margins) { margins = 1; sys(MMAP, 0x200000 - 65536, 65536, 1, 0x100032, -1, 0); sys(MMAP, ((u64)_end + 65535) & ~65535ULL, 65536, 1, 0x100032, -1, 0); u64 q = ((u64)_end + 4095) & ~4095ULL, z = ((u64)_end + 65535) & ~65535ULL; if (z > q) sys(MMAP, q, z - q, 1, 0x100032, -1, 0); }
+#endif
   return (void *)(talloc(n + 576) + 64); }
 u64 rt_new(u64 n) { return talloc(n); }
 HOT int cls(u64 n) { return n <= 16 ? 4 : 64 - __builtin_clzll(n - 1); }
@@ -214,7 +290,7 @@ NI void rt_cend(void) { u64 rn = rsn - rsb, hm = rn < 2 ? 1 : (2ULL << (64 - __b
   if (w > 36 << 20) w = 36 << 20; rthr = n + w + 3 * gbig + gscan + NUR;     /* a high survival rate means a growing structure: look again later, but waste at most 36 MB on that guess.  The next append to a long string copies it and doubles its room */
   for (int i = 0; i < 4; i++) if (ap[i].lim > rt_rm) ap[i].end = 0;                                      /* reserves inside the region are gone, older ones stay */
  
-  pa0 = pal; if (gk1) { kp = k0; mlim = 3 * n + MLIM; if (gk1 - gk0 > 32 << 20) sys(MADVISE, (gk0 + 4095) & ~4095ULL, (gk1 - gk0) & ~4095ULL, 4, 0, 0, 0); if (hw - hp > 2 * (hp - TB) + (64ULL << 20)) { u64 a = (hp + 4095) & ~4095ULL; memset((u8 *)hp, 0, a - hp); sys(MADVISE, a, (hw - a + 4095) & ~4095ULL, 4, 0, 0, 0); hw = hp; } }     /* return large leftovers to the system */
+  pa0 = pal; if (gk1) { kp = k0; mlim = 3 * n + MLIM; if (gk1 - gk0 > 32 << 20) osfree((gk0 + 4095) & ~4095ULL, (gk1 - gk0) & ~4095ULL); if (hw - hp > 2 * (hp - TB) + (64ULL << 20)) { u64 a = (hp + 4095) & ~4095ULL; memset((u8 *)hp, 0, a - hp); osfree(a, (hw - a + 4095) & ~4095ULL); hw = hp; } }     /* return large leftovers to the system */
   rt_rm = hp; if (rt_pin1 < pinacc) pinacc = rt_pin1; rt_pin1 = ~0ULL; rsb = rsn; plb = pln; if (rdepth == 1) rt_r0 = hp; }
 
 /* ---- 64 bytes at once: bit i set when byte i satisfies the test */
@@ -330,7 +406,7 @@ static double quot(u64 m, int k) {
 static const u64 p5[45] = {13322153209170430825ULL, 14790561230404931453ULL, 16420821625123739832ULL, 18230774251475056849ULL, 10120112665365530918ULL, 11235582092889474423ULL, 12474001934591998823ULL, 13848924157002783034ULL, 15375394465392026071ULL, 17070116948172426942ULL, 9475818434452569184ULL, 10520271803096747014ULL, 11679847981112819760ULL, 12967236152753102995ULL, 14396524142538228425ULL, 15983352577617880225ULL, 17745086042373215101ULL, 9850501549098619803ULL, 10936253623915059622ULL, 12141680576410806693ULL, 13479973333575319897ULL, 14965776766268445882ULL, 16615349947311448411ULL, 9223372036854775808ULL, 10240000000000000000ULL, 11368683772161602974ULL, 12621774483536188887ULL, 14012984643248170709ULL, 15557538194652854268ULL, 17272337110188889251ULL, 9588073174409622174ULL, 10644899600020376800ULL, 11818212630765741799ULL, 13120851772591970218ULL, 14567071740625403795ULL, 16172698447808779627ULL, 17955302187076837702ULL, 9967194951097567536ULL, 11065809325636130662ULL, 12285516299433008782ULL, 13639663065038175362ULL, 15143067982934716300ULL, 16812182738118149117ULL, 9332636185032188790ULL, 10361307573072618726ULL};
 /* m * 10^ex with 64 bit arithmetic.  The product is off by less than 8 units of its last place; when that could change the rounding, -1 is returned */
 static double nearly(u64 m, int ex) { if (!m || ex < -326 || ex > 310) return -1; int k = ex >> 4, r = ex & 15, lz = __builtin_clzll(m); u64 f = 1, w = m << lz; for (int i = 0; i < r; i++) f *= 5;
-  int lf = __builtin_clzll(f); __uint128_t q = (__uint128_t)p5[k + 23] * (f << lf); u64 p = q >> 64; int e = (int)((long)(k * 16) * 1217359 >> 19) - 63 + 64 - lf; if (!(p >> 63)) p = (u64)(q >> 63), e--;
+  int lf = __builtin_clzll(f); __uint128_t q = (__uint128_t)p5[k + 23] * (f << lf); u64 p = q >> 64; int e = (int)((i64)(k * 16) * 1217359 >> 19) - 63 + 64 - lf; if (!(p >> 63)) p = (u64)(q >> 63), e--;
   q = (__uint128_t)p * w; u64 h = q >> 64; e += 64 - lz; if (!(h >> 63)) h = (u64)(q >> 63), e--; u64 low = h & 2047; if (low - 1016 <= 16) return -1; h = (h >> 11) + (low >> 10); e += ex + 11; if (h >> 53) h >>= 1, e++;
   int be = e + 52 + 1023; if (be < 1 || be > 2046) return -1; union { u64 u; double d; } v = {(u64)be << 52 | (h & ((1ULL << 52) - 1))}; return v.d; }
 #endif
@@ -476,7 +552,7 @@ HOT Occ occ(const M *m, u64 b, int kind, u64 es) { if (!m->d) return (Occ){0, b}
     if (n - b < 64 && m->n & Z0) r |= 1ULL << (n - b); b += 64; if (r) return (Occ){r, b}; } return (Occ){0, b}; }
 NI static Occ occ_i(u32 h, u64 b) { return occ(MH(h), b, 0, 2); }
 NI static Occ occ_g(u32 h, u64 b, int kind, u64 es) { return occ(MH(h), b, kind, es); }
-INL Occ rt_mocc(u32 h, i64 b, i64 kind, i64 es) { return kind == 0 && es == 2 ? occ_i(h, b) : occ_g(h, b, kind, es); }
+PAIR INL Occ rt_mocc(u32 h, i64 b, i64 kind, i64 es) { return kind == 0 && es == 2 ? occ_i(h, b) : occ_g(h, b, kind, es); }
 void rt_mclear(u32 h) { M *m = MH(h); m->n = 0; if (m->d) memset(A(m->d), 0, ((u64)m->mask + 2) * (m->z & 65535)); }
 u32 rt_mcopy(u32 h, i64 es) { M *m = MH(h); u32 g = rt_map(0); M *q = MH(g); *q = *m; if (m->d) { u64 b = ((u64)m->mask + 2) * es * 8, p = (talloc(b + 56) + 63) & ~63ULL; memcpy((u8 *)p, A(m->d), b); q->d = p >> 3; } return g; }
 
@@ -522,18 +598,67 @@ void rt_sort(u32 h, i64 kind, i64 es) { L *l = LH(h); i64 n = l->n; u8 *d = A(l-
   hiwater(); hp = save; }
 
 /* ---- input */
+#ifdef _WIN32
+/* one UTF-16 line for all arguments, split by the rules of the Microsoft C runtime: 2n backslashes and a quote are n backslashes and a delimiter, 2n+1 are n and a quote, "" inside quotes is a quote */
+COLD static const wch *arg1(const wch *c, wch *o, u64 *n) { int q = 0; u64 k = 0; while (*c == ' ' || *c == 9) c++; if (!*c) return 0;
+#define OUT(x) { wch v = x; if (o) o[k] = v; k++; }
+  for (;;) { u64 b = 0; while (*c == 92) c++, b++; if (*c == '"') { for (u64 i = b / 2; i--;) OUT(92) if (b & 1) OUT('"') else if (q && c[1] == '"') { OUT('"') c++; } else q = !q; c++; continue; } while (b--) OUT(92) if (!*c || !q && (*c == ' ' || *c == 9)) break; OUT(*c++) } *n = k; return c; }
+COLD static const wch *args0(void) { const wch *c = GetCommandLineW(); for (int q = 0; *c && (q || *c != ' ' && *c != 9); c++) q ^= *c == '"'; return c; }                /* behind the program's name */
+i64 rt_argc(void) { const wch *c = args0(); u64 k; i64 n = 0; while ((c = arg1(c, 0, &k))) n++; return n; }
+/* they are asked for in ascending order, so the place of the next one is kept */
+u64 rt_argv(i64 i) { static const wch *at; static i64 ai; u64 k; align(); if (!at || i < ai) at = args0(), ai = 0; for (; ai < i; ai++) at = arg1(at, 0, &k); arg1(at, 0, &k); wch *t = (wch *)((hp + 3 * k + 7) & ~7ULL); at = arg1(at, t, &k); ai++; if ((u64)(t + k) > hw) hw = (u64)(t + k);
+  u64 n = WideCharToMultiByte(65001, 0, t, k, (u8 *)hp, 3 * k, 0, 0), q = newstr(n); return MK(q, n); }
+static i64 osopen(u8 *q, u64 n, int wr) { wch *b = (wch *)(((u64)q + n + 8) & ~7ULL); b[MultiByteToWideChar(65001, 0, q, n + 1, b, n + 1)] = 0; return (i64)CreateFileW(b, wr ? 0x40000000 : 0x80000000, 7, 0, wr ? 2 : 3, 0x80, 0); }
+#else
 static long *argp; static u8 *envend;
 i64 rt_argc(void) { return *argp - 1; }
 HOT u64 cstr(const u8 *p) { u64 n = 0; while (p[n]) n++; return n; }
 u64 rt_argv(i64 i) { u8 *p = (u8 *)argp[i + 2]; u64 n = cstr(p); align(); u64 q = newstr(n); memcpy((u8 *)q, p, n); return MK(q, n); }
+#endif
 u32 rt_args(void) { i64 n = rt_argc(); u32 h = rt_list(n, 8); for (i64 i = 0; i < n; i++) ((u64 *)A(LH(h)->d))[i] = rt_argv(i); align(); return h; }
 i64 rt_arg(i64 line) { if (rt_argc() < 1) rt_trap(line << 4 | 6); return rt_int(rt_argv(0), line, 0, 0); }
-static u64 slurp(int fd) { u64 p = hp, n = 0; for (;;) { long r = sys(READ, fd, p + n, 1 << 24, 0, 0, 0); if (r <= 0) break; n += r; if (n >> 29) rt_trap(3); } hp = p + n; align(); return MK(p, n); }
-u64 rt_read(u64 s, i64 line) { u8 *q = (u8 *)hp; memcpy(q, SP(s), SN(s)); q[SN(s)] = 0; long f = sys(OPENAT, -100, (long)q, 0, 0, 0, 0); if (f < 0) rt_trap(line << 4 | 5); u64 r = slurp(f); sys(CLOSE, f, 0, 0, 0, 0, 0); return r; }
-void rt_write(u64 s, u64 t, i64 line) { u8 *q = (u8 *)hp; memcpy(q, SP(s), SN(s)); q[SN(s)] = 0; long f = sys(OPENAT, -100, (long)q, 577, 0644, 0, 0); if (f < 0) rt_trap(line << 4 | 5); u8 *p = SP(t); i64 n = SN(t); while (n > 0) { long k = sys(WRITE, f, (long)p, n, 0, 0, 0); if (k <= 0) break; p += k; n -= k; } sys(CLOSE, f, 0, 0, 0, 0, 0); }
+static u64 slurp(int fd) { u64 p = hp, n = 0; for (;;) { i64 r = osread(fd, (void *)(p + n), 1 << 24); if (r <= 0) break; n += r; if (n >> 29) rt_trap(3); } hp = p + n; align(); return MK(p, n); }
+static i64 openat(u64 s, int wr) { u8 *q = (u8 *)hp; memcpy(q, SP(s), SN(s)); q[SN(s)] = 0; u64 e = (u64)q + SN(s) * 4 + 16; if (e > hw) hw = e; return osopen(q, SN(s), wr); }      /* the copy of the name lies in unused memory, which is no longer zero then */
+u64 rt_read(u64 s, i64 line) { i64 f = openat(s, 0); if (f < 0) rt_trap(line << 4 | 5); u64 r = slurp(f); osclose(f); return r; }
+void rt_write(u64 s, u64 t, i64 line) { i64 f = openat(s, 1); if (f < 0) rt_trap(line << 4 | 5); u8 *p = SP(t); i64 n = SN(t); while (n > 0) { i64 k = oswrite(f, p, n); if (k <= 0) break; p += k; n -= k; } osclose(f); }
+#ifdef SYS
+/* ---- for programs that drive other programs: messages, the environment, files, starting a program and waiting for it */
+void rt_warn(u64 s) { if (we == ob + OB) rt_flush(); u8 *p = SP(s); i64 n = SN(s); while (n > 0) { i64 k = oswrite(2, p, n); if (k <= 0) return; p += k; n -= k; } }
+#ifdef _WIN32
+typedef struct { u32 cb, a; void *r, *d, *t; u32 x[8]; u16 w, c; void *p; HANDLE h[3]; } Startup; typedef struct { HANDLE p, t; u32 a, b; } Process;
+WINAPI(int) CreateProcessW(const wch *, wch *, void *, void *, int, u32, void *, const wch *, Startup *, Process *); WINAPI(u32) WaitForSingleObject(HANDLE, u32); WINAPI(int) GetExitCodeProcess(HANDLE, u32 *);
+WINAPI(u32) GetEnvironmentVariableW(const wch *, wch *, u32); WINAPI(u32) GetFileAttributesW(const wch *); WINAPI(int) DeleteFileW(const wch *); WINAPI(u32) GetModuleFileNameW(HANDLE, wch *, u32); WINAPI(int) SetConsoleCtrlHandler(void *, int);
+static wch *wide(const u8 *p, u64 n) { align(); wch *b = (wch *)talloc(2 * n + 2); if (n) b[MultiByteToWideChar(65001, 0, p, n, b, n)] = 0; else *b = 0; return b; }
+static u64 narrow(const wch *p, u64 k) { if (!k) return 0; align(); u64 q = talloc(3 * k), n = WideCharToMultiByte(65001, 0, p, k, (u8 *)q, 3 * k, 0, 0); return MK(q, n); }
+/* one line for all arguments, the reverse of arg1 */
+i64 rt_run(u32 h) { L *l = LH(h); u64 *a = (u64 *)A(l->d), z = 0, k = 0; for (u32 i = 0; i < l->n; i++) z += 2 * SN(a[i]) + 3; align(); u8 *b = (u8 *)talloc(z + 1);
+  for (u32 i = 0; i < l->n; i++) { u8 *p = SP(a[i]); u64 n = SN(a[i]), s = 0; int q = !n; for (u64 j = 0; j < n; j++) q |= p[j] == ' ' || p[j] == 9 || p[j] == '"'; if (i) b[k++] = ' '; if (q) b[k++] = '"';
+    for (u64 j = 0; j < n; j++) { if (p[j] == 92) s++; else { if (p[j] == '"') for (s++; s; s--) b[k++] = 92; s = 0; } b[k++] = p[j]; } if (q) { for (; s; s--) b[k++] = 92; b[k++] = '"'; } }
+  static Startup s = {sizeof s}; Process p; u32 c = 0; wch *w = wide(b, k); if (we == ob + OB) rt_flush(); if (!CreateProcessW(0, w, 0, 0, 1, 0, 0, 0, &s, &p)) return -1; SetConsoleCtrlHandler(0, 1); WaitForSingleObject(p.p, ~0u); GetExitCodeProcess(p.p, &c); SetConsoleCtrlHandler(0, 0); CloseHandle(p.p); CloseHandle(p.t); return c; }
+u64 rt_env(u64 s) { wch *n = wide(SP(s), SN(s)); u32 k = GetEnvironmentVariableW(n, 0, 0); if (!k) return 0; wch *b = (wch *)talloc(2 * k); return narrow(b, GetEnvironmentVariableW(n, b, k)); }
+i64 rt_has(u64 s) { return GetFileAttributesW(wide(SP(s), SN(s))) != ~0u; }
+i64 rt_drop(u64 s) { return DeleteFileW(wide(SP(s), SN(s))) != 0; }
+u64 rt_exepath(void) { align(); wch *b = (wch *)talloc(65536); return narrow(b, GetModuleFileNameW(0, b, 32768)); }
+#else
+#ifdef __x86_64__
+enum { CLONE = 56, EXECVE = 59, WAIT4 = 61, UNLINKAT = 263, ACCESS = 269, READLINKAT = 267 };
+#else
+enum { CLONE = 220, EXECVE = 221, WAIT4 = 260, UNLINKAT = 35, ACCESS = 48, READLINKAT = 78 };
+#endif
+static u8 *zstr(const u8 *p, u64 n) { align(); u8 *q = (u8 *)talloc(n + 1); if (n) memcpy(q, p, n); q[n] = 0; return q; }
+u64 rt_env(u64 s) { u64 n = SN(s); for (u8 **e = (u8 **)(argp + *argp + 2); *e; e++) if (cstr(*e) > n && !memcmp(*e, SP(s), n) && (*e)[n] == '=') { u64 k = cstr(*e + n + 1); return k ? MK(zstr(*e + n + 1, k), k) : 0; } return 0; }
+i64 rt_has(u64 s) { return !sys(ACCESS, -100, (long)zstr(SP(s), SN(s)), 0, 0, 0, 0); }
+i64 rt_drop(u64 s) { return !sys(UNLINKAT, -100, (long)zstr(SP(s), SN(s)), 0, 0, 0, 0); }
+u64 rt_exepath(void) { align(); u8 *b = (u8 *)talloc(4096); i64 n = sys(READLINKAT, -100, (long)"/proc/self/exe", (long)b, 4096, 0, 0); return n > 0 ? MK(b, n) : 0; }
+i64 rt_run(u32 h) { L *l = LH(h); u64 n = l->n, *a = (u64 *)A(l->d); if (!n) return -1; align(); u8 **v = (u8 **)talloc(8 * n + 8); for (u64 i = 0; i < n; i++) v[i] = zstr(SP(a[i]), SN(a[i])); v[n] = 0; int slash = 0; for (u8 *c = v[0]; *c; c++) slash |= *c == '/';
+  u64 path = rt_env(MK("PATH", 4)), z = SN(path), m = SN(a[0]); u8 *b = (u8 *)talloc(z + m + 2), *pp = SP(path); long env = (long)(argp + *argp + 2); if (we == ob + OB) rt_flush();
+  i64 p = sys(CLONE, 17, 0, 0, 0, 0, 0); if (p < 0) return -1; if (!p) { if (slash) sys(EXECVE, (long)v[0], (long)v, env, 0, 0, 0); else for (u64 i = 0, j; i <= z; i = j + 1) { for (j = i; j < z && pp[j] != ':'; j++) ; if (j == i) continue; memcpy(b, pp + i, j - i); b[j - i] = '/'; memcpy(b + j - i + 1, v[0], m + 1); sys(EXECVE, (long)b, (long)v, env, 0, 0, 0); } osexit(127); }
+  u32 st = 0; while (sys(WAIT4, p, (long)&st, 0, 0, 0, 0) < 0) ; return st & 127 ? 128 + (st & 127) : st >> 8 & 255; }
+#endif
+#endif
 /* stdin window: tokens inside a region point into it, tokens that must live longer are copied */
-COLD static int more(void) { if (eof) return 0; if (!ip) ip = ie = IS; uz k = ie - ip; if (k == IB) return 0; memmove(IS, ip, k); ip = IS; ie = IS + k; if (we == ob + OB && !k) { u8 st[256]; st[24] = 0; if (!sys(FSTAT, 0, (long)st, 0, 0, 0, 0) && (*(u32 *)(st + 24) & 0170000) == 0020000) rt_flush(); }
-  long r = sys(READ, 0, (long)ie, IB - k, 0, 0, 0); if (r <= 0) { eof = 1; return 0; } ie += r; return 1; }
+COLD static int more(void) { if (eof) return 0; if (!ip) ip = ie = IS; uz k = ie - ip; if (k == IB) return 0; memmove(IS, ip, k); ip = IS; ie = IS + k; if (we == ob + OB && !k) IFTTY(rt_flush())
+  i64 r = osread(0, ie, IB - k); if (r <= 0) { eof = 1; return 0; } ie += r; return 1; }
 u64 rt_input(void) { if (!ip) return slurp(0); u64 p = hp, k = ie - ip; memcpy((u8 *)p, ip, k); hp += k; ip = ie; u64 r = slurp(0); return MK(p, k + SN(r)); }
 /* next line or word; *s receives the string */
 HOT _Bool token1(int line, _Bool keep, u64 *s) { if (!ip) more();
@@ -550,7 +675,7 @@ NI static _Bool slowword(_Bool keep, u64 *s) { return token1(0, keep, s); }
 static u64 wt, wc; static u8 *wb = IS - 64, *ws0;                     /* edges left in this block, last byte belonged to a word, block, start of an unfinished word */
 HOT _Bool wout(u8 *p, u8 *e, _Bool keep, u64 *s) { u64 k = e - p; if (keep) { u64 q = newstr(k); copy((u8 *)q, p, k); p = (u8 *)q; } *s = MK(p, k); return 1; }
 NI static _Bool wordblock(_Bool keep, u64 *s) { if (!ip) ip = ie = IS; for (;;) { if (!ws0 && wt) { ws0 = wb + __builtin_ctzll(wt); wt &= wt - 1; } if (wt) { u8 *e = wb + __builtin_ctzll(wt), *p = ws0; wt &= wt - 1; ws0 = 0; return wout(p, e, keep, s); }
-    wb += 64; if (wb >= ie) { u64 k = ws0 ? ie - ws0 : 0; if (k > IB - 4096) { ip = ws0; ws0 = 0; slowword(keep, s); wb = ip - 64; wc = 0; return 1; } if (k) { memmove(IS, ws0, k); ws0 = IS; } long r = eof ? 0 : sys(READ, 0, (long)(IS + k), IB - k, 0, 0, 0);
+    wb += 64; if (wb >= ie) { u64 k = ws0 ? ie - ws0 : 0; if (k > IB - 4096) { ip = ws0; ws0 = 0; slowword(keep, s); wb = ip - 64; wc = 0; return 1; } if (k) { memmove(IS, ws0, k); ws0 = IS; } i64 r = eof ? 0 : osread(0, IS + k, IB - k);
       if (r <= 0) { eof = 1; ie = IS + k; wb = ie; if (!k) return 0; ws0 = 0; wc = 0; return wout(IS, ie, keep, s); } wb = IS + k; ie = wb + r; }
     v64 x = *(const v64 *)wb; u64 w = MASK64(x > 32); i64 left = ie - wb; wt = w ^ (w << 1 | wc); wc = w >> 63; if (left < 64) { u64 v = (1ULL << left) - 1; wt &= v; wc = w >> (left - 1) & 1; } } }
 INL _Bool rt_word(_Bool keep, u64 *s) { u64 t = wt, r = t & (t - 1); if (LIKELY(r != 0 && !ws0)) { wt = r & (r - 1); return wout(wb + __builtin_ctzll(t), wb + __builtin_ctzll(r), keep, s); } return wordblock(keep, s); }
@@ -565,7 +690,7 @@ u32 rt_tokens(int line) { u32 h = rt_list(0, 8); L *l = LH(h); u64 s; while (rt_
 #if defined(BLOCK) && defined(__SSE4_1__) && defined(SIMD64)
 #include <immintrin.h>
 static u64 em, carry, dash; static const u8 *bp = IS - 64, *be = IS; static i64 iline;
-COLD static int chunk(void) { memcpy(IS - 64, be - 64, 64); i64 n = 0; while (n < IB) { long r = sys(READ, 0, (long)(IS + n), IB - n, 0, 0, 0); if (r <= 0) break; n += r; } bp = IS - 64; be = IS + n; for (int i = 0; i < 64; i++) IS[n + i] = ' '; return n > 0; }
+COLD static int chunk(void) { memcpy(IS - 64, be - 64, 64); i64 n = 0; while (n < IB) { i64 r = osread(0, IS + n, IB - n); if (r <= 0) break; n += r; } bp = IS - 64; be = IS + n; for (int i = 0; i < 64; i++) IS[n + i] = ' '; return n > 0; }
 /* find where numbers end in the next block; carry: the block before ended inside a number, dash: with a sign */
 static int block(void) { for (;;) { bp += 64; if (bp >= be) { if (!chunk()) { if (dash) rt_trap(iline << 4 | 1); if (!carry) return 0; carry = 0; em = 1; bp = IS; return 1; } bp += 64; }
     v64 x = *(const v64 *)bp; u64 d = MASK64((v64)(x - '0') <= 9), g = MASK64((x == '-') | (x == '+')), s = MASK64((x <= 32) | (x == ',')), pd = d << 1 | carry;
@@ -582,7 +707,7 @@ _Bool rt_nextint(i64 *o, i64 line) { for (;;) { if (ie - ip < 24) { while (ie - 
   int neg = *ip == '-'; if (neg || *ip == '+') ip++; u64 v = 0; u8 *q = ip; while (ip < ie && (u8)(*ip - '0') < 10) v = v * 10 + *ip++ - '0'; if (ip == q || ip - q > 18 || ip < ie && !ws(*ip) && *ip != ',') rt_trap(line << 4 | 1); *o = neg ? -v : v; return 1; }
 #endif
 u32 rt_ints(i64 line) { u32 h = rt_list(0, 8); L *l = LH(h); i64 v; while (rt_nextint(&v, line)) PUT(v) return h; }
-double rt_time(void) { i64 t[2]; sys(CLOCK, 1, (long)t, 0, 0, 0, 0); return t[0] + t[1] * 1e-9; }
+double rt_time(void) { return osclock(); }
 
 /* ---- mathematics */
 #if !defined(__SSE4_1__)
@@ -637,8 +762,13 @@ double rt_pow(double x, double y) { double ay = y < 0 ? -y : y; int big = ay >= 
 i64 rt_ipow(i64 x, i64 n, i64 line) { if (n < 0) rt_trap(line << 4 | 3); i64 r = 1; while (n) { if (n & 1) r = (u64)r * x; x = (u64)x * x; n >>= 1; } return r; }
 
 void mote_main(void);
+#ifdef _WIN32
+__attribute__((noreturn)) void rt_main(void) {
+#else
 __attribute__((noreturn)) void rt_main(long *sp) { argp = sp;
+#endif
 #ifdef HEAP
   heap();
 #endif
   mote_main(); rt_exit(0); }
+#endif

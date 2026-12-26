@@ -457,8 +457,8 @@ A small struct whose fields are never changed and which is never compared or `ni
 Counting words, most frequent first:
 
 ```mote
-write("/tmp/mote-example.txt","a b a c b a")
-c=tally read("/tmp/mote-example.txt").split()
+write("example.txt","a b a c b a")
+c=tally read("example.txt").split()
 for w in sort k in c: (-c[k],k): "{w} {c[w]}"
 ```
 ```output
@@ -468,6 +468,25 @@ c 1
 ```
 
 For standard input, the middle line is simply `c=tally words`.
+
+Programs that drive other programs also have these functions. Arguments need parentheses here.
+
+| Name | Meaning |
+|---|---|
+| `run(list)` | starts a program with arguments, waits and returns its exit code; if it cannot be started, -1 on Windows and 127 on Linux |
+| `env(name)` | environment variable, empty if it is missing |
+| `has(path)` | whether a file or folder exists |
+| `drop(path)` | deletes a file and tells whether that worked |
+| `warn(text)` | writes to standard error |
+| `exepath()` | path of the running program |
+
+```mote
+write("note.txt","x")
+has("note.txt"),drop("note.txt"),has("note.txt")
+```
+```output
+1 1 0
+```
 
 ## 13. Modules
 
@@ -511,7 +530,7 @@ error in line 3: index out of range
 - Indices, division by zero, malformed numbers in text and missing files are checked.
 - An index error may be reported at the start of the failing loop iteration, because the compiler moves checks in front of the loop.
 - Integers wrap on overflow without a message.
-- Access through `nil` crashes the program. There is no message with a line number.
+- Access through `nil` crashes the program. There is no message with a line number. The exit code comes from the system: 139 in a shell on Linux, 0xC0000005 on Windows.
 - Sums of floating point numbers may be reordered. The last digits can differ between processors.
 
 ## 15. Writing fast programs

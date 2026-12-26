@@ -148,7 +148,7 @@ class Gen:
             else: x = s.cast(r, 64); rt = 'i64'
             if memo and fk != 'f':
                 for i, q in enumerate(tags + [x]): s.e(f'store i64 {q}, ptr {s.op(f"getelementptr {ety}, ptr {sl}, i64 0, i32 {i}")}')
-            s.e(f'ret {rt} {x}'); sig = f'define internal fastcc {rt} {name}({", ".join(pr)}) {"alwaysinline " if s.copy else ""}#0 {{'
+            s.e(f'ret {rt} {x}'); sig = f'define internal {s.o.cc} {rt} {name}({", ".join(pr)}) {"alwaysinline " if s.copy else ""}#0 {{'
         al = [f'  {k} = alloca {t}, align {a}' for k, (t, a) in s.alloc.items()]
         s.funs.append('\n'.join([sig, 'start:'] + al + ['  br label %entry', 'entry:'] + s.out + ['}']))
 
@@ -360,7 +360,7 @@ class Gen:
                 r = a
                 if a.hi >= b.c: r = s.sel(s.cmp('>=', r, b), s.arith('-', r, b), r)
                 if a.lo < 0: r = s.sel(s.cmp('<', a, const(0)), s.arith('+', a, b), r)
-                return V('i', r.r, r.w, r.v, 0, b.c-1)
+                return r if r.st else V('i', r.r, r.w, r.v, 0, b.c-1)
             lo, hi = (0, max(b.hi-1, 0)) if b.lo >= 0 else I64
             if o == '//':
                 if b.lo > 0: lo, hi = min(a.lo//b.lo, a.lo//b.hi), max(a.hi//b.lo, a.hi//b.hi)
@@ -554,7 +554,7 @@ class Gen:
                 v = s.ex(y); s.join(p, v); t, lo, hi = s.vt.get(p, ('i', 0, 0))
                 a.append(f'double {s.tof(v)}' if t == 'f' else (lambda w: f'i{w} {s.cast(v, w)}')(max(32, width(lo, hi))))
             t = s.vt.get(('ret', x[1]))
-            r = s.op(f'call fastcc {"double" if t and t[0] == "f" else "i64"} @f.{x[1]}{s.callee(x[1])}({", ".join(a)})')
+            r = s.op(f'call {s.o.cc} {"double" if t and t[0] == "f" else "i64"} @f.{x[1]}{s.callee(x[1])}({", ".join(a)})')
             return V('0') if t is None else V('f', r, 64) if t[0] == 'f' else V('i', r, 64, lo=t[1], hi=t[2])
         if k in ('comp', 'lit', 'slice', 'stream'): return s.arrx(x)
         raise Err(f'cannot generate {k}')
@@ -1331,10 +1331,10 @@ class Gen:
             if lane and lo.c == 0 and hi.c is not None and hi.c >= 64 and st.c == 1: return s.loops(gens[:li], lambda: lane(g, lo, hi), on_index)
             return s.loops(gens, body, on_index, md)
         if lo.c != 0 or hi.c is None or st.c != 1: return s.loops(gens, body, on_index, md)
-        n = hi.c; s.wraps = [g[1], 0, 0, n]
+        n = hi.c; ow = s.wraps; s.wraps = [g[1], 0, 0, n]
         def probe():
             s.loops(gens[:li], lambda: (s.bind.__setitem__(g[1], V('i', '%probe', 64, lo=0, hi=n-1, lin=(g[1], 0, 0))), on_index.append(const(0)) if on_index is not None else 0, body(), on_index.pop() if on_index is not None else 0), on_index)
-        s.dry(probe); w = s.wraps; s.wraps = None; L, R = w[1], w[2]
+        s.dry(probe); w = s.wraps; s.wraps = ow; L, R = w[1], w[2]
         if L+R == 0 or L+R >= n or L+R > 64: return s.loops(gens, body, on_index, md)
         def part(i):
             s.bind[g[1]] = i
@@ -1462,6 +1462,7 @@ class Gen:
         if k in ('nary', 'cond'):
             if k == 'nary' and x[1] not in ('min', 'max'): return None
             if k == 'cond':
+                if any(n[0] == 'idx' and n[1] == ('var', a) for n in walk(x[1])): return None    # decided by the cells themselves
                 c = s.boolv(s.ex(x[1]))
                 if c.c is not None: return s.growth(x[2] if c.c else x[3], a, steps)
             g = [s.growth(q, a, steps) for q in (x[2] if k == 'nary' else x[2:4])]
@@ -1499,9 +1500,12 @@ class Gen:
         n, m = dv; ty, w = s.sty(ck, False); al = f'align {w//8}'; hiJ = max(m.hi-1, 0)
         res = s.aslot(a, 'last'); row = s.call('ptr', 'rt_alloc', f'i64 {s.op(f"mul i64 {s.cast(m, 64)}, {w//8}")}'); at = lambda j: s.op(f'getelementptr {ty}, ptr {row}, i64 {s.cast(j, 64)}')
         diag, left = s.slot(f'%dg.{a}', ty), s.slot(f'%lf.{a}', ty); ld = lambda p: s.op(f'load {ty}, ptr {p}, {al}'); val = lambda r: V('f', r, 64) if ty == 'double' else V('i', r, w, False, *s.vt[ck][1:])
+        def above1(up):
+            if up is None: raise Err('the first row reads a row above it')
+            return up
         def cell(i, j, above):
             s.bind[I], s.bind[J] = i, j; q = at(j); up = ld(q) if above else None
-            s.recur = (a, lambda ix: val({(1, 0): lambda: up, (0, 1): lambda: ld(left), (1, 1): lambda: ld(diag)}[off(ix)]())); v = s.ex(body); s.recur = None; s.join(ck, v)
+            s.recur = (a, lambda ix: val({(1, 0): lambda: above1(up), (0, 1): lambda: ld(left), (1, 1): lambda: ld(diag)}[off(ix)]())); v = s.ex(body); s.recur = None; s.join(ck, v)
             r = s.tof(v) if ty == 'double' else s.cast(v, w); s.e(f'store {ty} {r}, ptr {q}, {al}'); s.e(f'store {ty} {r}, ptr {left}, {al}')
             if above: s.e(f'store {ty} {up}, ptr {diag}, {al}')
         def line(i, above):

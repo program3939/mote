@@ -2,12 +2,17 @@
 """mote - compiler driver
 
   mote run file.mo [args]      compile and run
-  mote build file.mo [-o out]  native executable without libc
+  mote build file.mo [-o out]  native executable without libc (.exe on Windows)
   mote -e 'code' [args]        one-liner
   options: --small  optimise for size   --cpu NAME (default native)   --target TRIPLE   --ir FILE
 """
-import sys, os, subprocess, tempfile, re, struct
-CC = os.environ.get('MOTE_CC', 'clang')
+import sys, os, subprocess, tempfile, re, struct, shutil
+WIN = os.name == 'nt'; T8 = dict(encoding='utf-8', errors='replace')
+def findcc():
+    """on Windows clang is often installed without being in PATH"""
+    if 'MOTE_CC' in os.environ or not WIN: return os.environ.get('MOTE_CC', 'clang')
+    return shutil.which('clang') or next((p for p in (os.path.join(os.environ.get(v, ''), 'LLVM', 'bin', 'clang.exe') for v in ('ProgramW6432', 'ProgramFiles')) if os.path.exists(p)), 'clang')
+CC = findcc()
 HERE = os.path.dirname(os.path.realpath(__file__)); sys.path.insert(0, HERE); sys.dont_write_bytecode = True
 from parse import parse, Err
 from infer import Infer
@@ -16,42 +21,69 @@ from gen import Gen
 sys.setrecursionlimit(20000)
 class Opt: pass
 _cache = {}
+SYS = ('rt_run', 'rt_env', 'rt_has', 'rt_drop', 'rt_warn', 'rt_exepath')
+KERNEL32 = 'AddVectoredExceptionHandler CloseHandle CreateFileW CreateProcessW DeleteFileW ExitProcess GetCommandLineW GetConsoleMode GetEnvironmentVariableW GetExitCodeProcess GetFileAttributesW GetFileType GetModuleFileNameW GetStdHandle MultiByteToWideChar QueryPerformanceCounter QueryPerformanceFrequency ReadConsoleW ReadFile SetConsoleCtrlHandler VirtualAlloc VirtualFree WaitForSingleObject WideCharToMultiByte WriteConsoleW WriteFile'
+def tool(c, what, **k):
+    """runs clang or lld"""
+    try: r = subprocess.run(c, capture_output=True, **T8, **k)
+    except FileNotFoundError: raise Err(f'{c[0]} not found. '+('Install LLVM 18 for Windows (LLVM-18.1.8-win64.exe from https://github.com/llvm/llvm-project/releases/tag/llvmorg-18.1.8)' if WIN else 'Install clang and lld 18')+' or set MOTE_CC to the path of clang')
+    if r.returncode: raise Err(f'{what}:\n'+r.stderr[:3000] if what else r.stderr)
+    return r.stdout
 def target(cpu, triple):
+    if WIN and not triple and cpu == 'native': triple = ''                    # this machine, but never the MinGW flavour of some clang versions
     if triple and cpu == 'native': cpu = 'x86-64' if triple.startswith('x86') else 'rv64gc' if triple.startswith('riscv64') else 'generic'
     if (cpu, triple) in _cache: return _cache[cpu, triple]
-    o = Opt(); a = [CC, '--target='+triple] if triple else [CC]; x86 = not triple or triple.startswith('x86')
+    o = Opt(); a = [CC, '--target='+triple] if triple else [CC, '--target=x86_64-pc-windows-msvc'] if WIN else [CC]; x86 = not triple or triple.startswith('x86')
     o.mflag = [f'-march={cpu}'] if x86 or triple.startswith('riscv') else [f'-mcpu={cpu}'] if cpu != 'native' else []
-    ll = subprocess.run(a+o.mflag+['-O1', '-S', '-emit-llvm', '-x', 'c', '-', '-o', '-'], input='int f(void){return 1;}', capture_output=True, text=True)
-    if ll.returncode: raise Err(ll.stderr)
-    g = lambda p, d='': (re.search(p, ll.stdout) or [0, d])[1]
+    ll = tool(a+o.mflag+['-O1', '-S', '-emit-llvm', '-x', 'c', '-', '-o', '-'], '', input='int f(void){return 1;}')
+    g = lambda p, d='': (re.search(p, ll) or [0, d])[1]
     o.triple = g(r'target triple = "([^"]*)"'); o.cpu = g(r'"target-cpu"="([^"]*)"', 'generic'); o.feat = g(r'"target-features"="([^"]*)"'); f = o.feat.split(',')
     o.vb = 64 if '+avx512dq' in f and '+avx512vl' in f else 32 if '+avx2' in f else 16 if '+sse2' in f or '+neon' in f else 0
-    o.cflags = a[1:]+o.mflag; _cache[cpu, triple] = o; return o
+    o.win = '-windows-' in o.triple; o.cc, o.pair = ('x86_64_sysvcc', 'x86_64_sysvcc ') if o.win else ('fastcc', '')      # calling convention inside generated code, and of runtime functions that return a pair
+    if o.win and not o.triple.startswith('x86_64'): raise Err('on Windows only x86-64 is supported')
+    o.cflags = a[1:]+o.mflag+(['-mno-red-zone'] if o.win else []); _cache[cpu, triple] = o; return o
 def compile_ir(src, o, path='.'):
     main, p = parse(src, path); inf = Infer(main, p).run()
     if flatten(inf): inf = Infer(main, p, True).run()
     return Gen(inf, o)
 def build(src, out, cpu='native', triple=None, small=False, irout=None, path='.', asm=None, stress=False):
     import copy; o = copy.copy(target(cpu, triple)); o.small, o.check = small, False; g = compile_ir(src, o, path); ir = g.run()
-    if irout: open(irout, 'w').write(ir)
-    with tempfile.TemporaryDirectory() as d:
-        open(d+'/p.ll', 'w').write(ir); lvl = '-Oz' if small else '-O3'; base = [CC]+o.cflags+['-flto', '-ffreestanding', '-fno-builtin', '-nostdlib', '-fno-asynchronous-unwind-tables', '-fno-stack-protector', '-fno-strict-aliasing', '-w']
+    if o.win and not out.lower().endswith('.exe'): out += '.exe'
+    if irout: open(irout, 'w', encoding='utf-8', newline='\n').write(ir)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        open(d+'/p.ll', 'w', encoding='utf-8', newline='\n').write(ir); lvl = '-Oz' if small else '-O3'; base = [CC]+o.cflags+['-flto', '-ffreestanding', '-fno-builtin', '-nostdlib', '-fno-asynchronous-unwind-tables', '-fno-stack-protector', '-fno-strict-aliasing', '-w']
         c = base+[lvl, '-static', '-fuse-ld=lld', '-Wl,--omagic,--build-id=none,-z,nognustack,--gc-sections,--strip-all', '-Wl,--defsym=H=0', f'-Wl,--lto-O{2 if small else 3}', '-mllvm', '-slp-max-reg-size=128', '-Wl,-mllvm,-slp-max-reg-size=128']+([] if small else ['-Wl,-mllvm,-align-loops=32'])           # straight-line code is best packed in pairs, loops keep the full width
         if asm: subprocess.run([CC]+o.cflags+[lvl, '-w', '-S', d+'/p.ll', '-o', asm])
-        r = subprocess.run(c+[d+'/p.ll', runtime(base, (['-DHEAP'] if g.heap else [])+(['-DWINDOW'] if g.window else [])+(['-DWORDS'] if g.onlywords else [])+(['-DBLOCK'] if any(f in g.decl for f in ('rt_nextint', 'rt_ints')) and not any(f in g.decl for f in ('rt_token', 'rt_tokens', 'rt_line', 'rt_input')) else [])+(['-DNUR=1ULL'] if stress is True else [f'-DNUR={stress[0]}ULL', f'-DMLIM={stress[1]}ULL'] if stress else [])+(['-DSMALL'] if small else []), small), '-o', d+'/x'], capture_output=True, text=True)
-        if r.returncode: raise Err('backend:\n'+r.stderr[:3000])
-        strip_sections(d+'/x'); data = open(d+'/x', 'rb').read()
-        if os.path.exists(out): os.unlink(out)
-        open(out, 'wb').write(data); os.chmod(out, 0o755)
+        rt = runtime(base, (['-DHEAP'] if g.heap else [])+(['-DWINDOW'] if g.window else [])+(['-DWORDS'] if g.onlywords else [])+(['-DSYS'] if any(f in g.decl for f in SYS) else [])+(['-DBLOCK'] if any(f in g.decl for f in ('rt_nextint', 'rt_ints')) and not any(f in g.decl for f in ('rt_token', 'rt_tokens', 'rt_line', 'rt_input')) else [])+(['-DNUR=1ULL'] if stress is True else [f'-DNUR={stress[0]}ULL', f'-DMLIM={stress[1]}ULL'] if stress else [])+(['-DSMALL'] if small else []), small)
+        if o.win: winlink(base, lvl, d, rt, small)
+        else: tool(c+[d+'/p.ll', rt, '-o', d+'/x'], 'backend'); strip_sections(d+'/x')
+        data = open(d+'/x', 'rb').read()
+        try:
+            if os.path.exists(out): os.unlink(out)
+            open(out, 'wb').write(data); os.chmod(out, 0o755)
+        except OSError as e: raise Err(f'cannot write {out}: {e.strerror}')
+    return out
+def cached(name, key, make):
+    """a file in the temporary folder that is made once; several compilers may run at the same time"""
+    import hashlib, threading; f = os.path.join(tempfile.gettempdir(), name+hashlib.sha1(key).hexdigest()[:20]+('.lib' if name == 'mote-k32-' else '.o'))
+    if not os.path.exists(f):
+        t = f'{f}.{os.getpid()}.{threading.get_ident()}'; make(t)
+        try: os.replace(t, f)
+        except OSError:
+            if not os.path.exists(f): raise
+            os.unlink(t)                                                        # Windows: another one was faster and its file is in use
+    return f
+def winlink(base, lvl, d, rt, small):
+    """fixed below 4 GiB: everything there counts as static data, and the arenas from 4 GiB on stay free.  The second run drops what the first
+    one has to keep for its optimisation"""
+    lld = os.path.join(os.path.dirname(CC), 'lld-link'+'.exe'*WIN); lld = lld if os.path.isabs(CC) and os.path.exists(lld) else tool([CC, '-print-prog-name=lld-link'], 'clang').strip()
+    def lib(t): open(t+'.def', 'w').write('LIBRARY kernel32.dll\nEXPORTS\n'+KERNEL32.replace(' ', '\n')+'\n'); tool([lld, '/lib', '/machine:x64', f'/def:{t}.def', f'/out:{t}'], 'import library'); os.unlink(t+'.def')
+    c = [lld, cached('mote-k32-', KERNEL32.encode(), lib), runtime([x for x in base if x != '-flto'], ['-DNATIVE'], small), '/entry:rt_main', '/subsystem:console', '/nodefaultlib', '/base:0x10000000', '/fixed', '/dynamicbase:no', '/highentropyva:no', '/largeaddressaware', '/stack:8388608', '/opt:ref', '/opt:icf', '/merge:.rdata=.text', '/timestamp:0']
+    tool(base+[lvl, '-mllvm', '-slp-max-reg-size=128', '-c', d+'/p.ll', '-o', d+'/p.o'], 'backend'); tool(c+[d+'/p.o', rt, '/lldsavetemps', '/out:'+d+'/l', f'/opt:lldlto={2 if small else 3}', '/mllvm:-slp-max-reg-size=128']+([] if small else ['/mllvm:-align-loops=32']), 'backend')
+    tool(c+[d+'/l.lto.obj', '/out:'+d+'/x'], 'backend')
 def runtime(base, defs, small):
     """runtime library as LLVM bitcode, optimised for size (its hot loops are written out by hand); compiled once per configuration"""
-    import hashlib
-    src = open(HERE+'/rt.c', 'rb').read(); c = base+defs+['-Oz' if small else '-O2']; f = os.path.join(tempfile.gettempdir(), 'mote-rt-'+hashlib.sha1(src+repr(c).encode()).hexdigest()[:20]+'.o')
-    if not os.path.exists(f):
-        import threading; t = f'{f}.{os.getpid()}.{threading.get_ident()}'; r = subprocess.run(c+['-c', HERE+'/rt.c', '-o', t], capture_output=True, text=True)
-        if r.returncode: raise Err('runtime:\n'+r.stderr[:3000])
-        os.replace(t, f)
-    return f
+    src = open(HERE+'/rt.c', 'rb').read(); c = base+defs+['-Oz' if small else '-O2']; return cached('mote-rt-', src+repr(c).encode(), lambda t: tool(c+['-c', HERE+'/rt.c', '-o', t], 'runtime'))
 def strip_sections(f):
     b = bytearray(open(f, 'rb').read())
     if b[4] != 2: return
@@ -60,6 +92,9 @@ def strip_sections(f):
         t, _, off, _, _, fs = struct.unpack_from('<IIQQQQ', b, po+56*i)
         if t == 1: end = max(end, off+fs)
     struct.pack_into('<Q', b, 40, 0); struct.pack_into('<HHH', b, 58, 0, 0, 0); open(f, 'wb').write(b[:end])
+def source(f):
+    try: return open(f, encoding='utf-8-sig', errors='surrogateescape').read()
+    except OSError as e: sys.exit(f'mote: cannot open {f}: {e.strerror}')
 def main():
     a = sys.argv[1:]; o = {}; out = None; rest = []; src = None; path = '.'
     if not a: print(__doc__); return
@@ -74,13 +109,15 @@ def main():
         elif x == '--asm': o['asm'] = a.pop(0)
         elif x == '-o': out = a.pop(0)
         elif x == '-e': src = a.pop(0)
-        elif src is None: src = open(x, encoding='utf-8', errors='surrogateescape').read(); name = x; path = os.path.dirname(x) or '.'
+        elif src is None: src = source(x); name = x; path = os.path.dirname(x) or '.'
         else: rest.append(x)
     try:
         if cmd == 'build': build(src, out or os.path.splitext(name)[0], path=path, **o)
         else:
-            f = tempfile.mktemp(prefix='mote'); build(src, f, path=path, **o)
-            try: sys.exit(subprocess.run([f]+rest).returncode)
-            finally: os.unlink(f)
+            f = build(src, tempfile.mktemp(prefix='mote'), path=path, **o)
+            try: r = subprocess.run([f]+rest).returncode; sys.exit(r-(1 << 32) if r >> 31 == 1 else r)       # Windows: crash codes such as 0xC0000005 do not fit into a signed number
+            finally:
+                try: os.unlink(f)
+                except PermissionError: pass                                    # a virus scanner may still be looking at it
     except Err as e: sys.exit(f'mote: {e}')
 if __name__ == '__main__': main()

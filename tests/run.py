@@ -1,7 +1,15 @@
 """Every program is compiled in several configurations; all must print the expected text (or fail with the expected error)."""
-import sys, os, subprocess, importlib.machinery, importlib.util, tempfile, random
+import sys, os, subprocess, importlib.machinery, importlib.util, shutil, tempfile, random
 R = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0, R)
 l = importlib.machinery.SourceFileLoader('mote', R+'/mote'); sp = importlib.util.spec_from_loader('mote', l); M = importlib.util.module_from_spec(sp); l.exec_module(M)
+if 'MOTE' in os.environ:                                                    # test a compiled compiler instead: MOTE=path/of/mote.exe
+    def build(src, out, cpu='native', small=False, stress=None, path='.'):
+        d = tempfile.mkdtemp(); f = d+'/p.mo'; open(f, 'w', encoding='utf-8', newline='\n').write(src); n = (1, 0) if stress is True else stress
+        r = subprocess.run([os.environ['MOTE'], 'build', f, '-o', out, '--cpu', cpu]+['--small']*small+(['--rt', f'-DNUR={n[0]}ULL'+(f' -DMLIM={n[1]}ULL' if n[1] else '')] if stress else []), capture_output=True, encoding='utf-8', errors='replace')
+        shutil.rmtree(d, True)
+        if r.returncode: raise M.Err(r.stderr.removeprefix('mote: ').rstrip('\n'))
+        return out+'.exe'*(os.name == 'nt' and not out.endswith('.exe'))
+    M.build = build
 T = []
 def t(src, want, inp='', args=()): T.append((src.strip('\n')+'\n', want, inp, args))
 # --- numbers
@@ -256,7 +264,8 @@ t('for i in 0..10 by 3: i\nby=2\nx=[1,2,3]\nsum i in 0..len x by by: i\nnot 5 in
 t('f()=\n r=[]\n for i<3: r+=[[i,7]]\n r\nq=f()\nq[0]\nq[2]\n', '0 7\n2 7', "x y z")
 # complete programs of different kinds, expected output from Python
 PD = os.path.dirname(os.path.abspath(__file__))+'/prog/'
-for q in sorted(x[:-3] for x in os.listdir(PD) if x.endswith('.mo')): t(open(PD+q+'.mo').read(), open(PD+q+'.want').read().rstrip('\n'), open(PD+q+'.in').read() if os.path.exists(PD+q+'.in') else '')
+rd = lambda f: open(PD+f, encoding='utf-8').read()
+for q in sorted(x[:-3] for x in os.listdir(PD) if x.endswith('.mo')): t(rd(q+'.mo'), rd(q+'.want').rstrip('\n'), rd(q+'.in') if os.path.exists(PD+q+'.in') else '')
 # sources of loops are evaluated once; repeating lists
 t('n=0\nf(k)=\n global n\n n+=1\n "call {k}"\n [i<k: i*i]\n[x in f 3: x+1]\n[i,x in f 2: x+i]\n[c in "a"+"b": c]\ng()=\n "g"\n "xyz"\n[c in g(): c-\'x\']\nsum x in f 4: x\n[x in f 5,x>3: x]\n[x in [y in f 2: y+1]: x*2]\nsort x in f 3: -x\nfor x in f 2: x\nn\nmax(x in f 3: x)\nsum f 3\n', 'call 3\n1 2 5\ncall 2\n0 2\n97 98\ng\n0 1 2\ncall 4\n14\ncall 5\n4 9 16\ncall 2\n2 4\ncall 3\n4 1 0\ncall 2\n0\n1\n7\ncall 3\n4\ncall 3\n5')
 t('a=[1,2,3]*4\na\nb=[0]*5\nb\nc=["x"]*3\nc\nd=[1.5]*9\nsum d\n[7]*0\nlen([1]*0)\ne=[256]*100000\nsum e\ng=[1,2,3]*100001\nsum g,g[-1],g[299999]\nh=u8[3]\nh[0]=5\nk=h*70000\nsum k,len k\n', '1 2 3 1 2 3 1 2 3 1 2 3\n0 0 0 0 0\nx x x\n13.5\n\n0\n25600000\n600006 3 3\n350000 210000')
@@ -278,16 +287,21 @@ t('[i<5: chr(97+i)].join("")\n[i<5: str i].join(",")\n[i<5: "{i}:{i*i:3}"].join(
 # buffers of dead maps and lists inside older containers are reused with their real size
 t('struct H m l s\nh=[i<4: H({},[],"")]\nt=0\nfor i<60:\n x=h[i%4]\n x.m={}\n x.l=[]\n for j<700:\n  x.m[j*7]=i+j\n  x.l.push("{i}:{j}")\n  if j%50==0: x.s="{x.l[-1]}-{len x.m}"\n for y in h: t+=len y.m+len y.l+(sum k,v in y.m: v%13)+len y.s\n if i%7==0: h[(i+1)%4]=H({},["{i}"],"n")\nt\n', '1312786')
 t('b=[]\nc=""\nfor i<40:\n a=[]\n q=[0]\n for j<9000:\n  a.push((j,i,j*2))\n  q+=j\n c="{len a}{a[-1][2]}{q[-1]}"\n b.push(c)\nb[39],len b', '9000179988999 40')
+# a variable of a loop condition that the loop sets first; names of files must not show up in lists of zeros
+t('ch=1\nz=0\nwhile ch:\n ch=0\n z+=1\n if z<3: ch=1\nz\nf(n)=\n m=n\n while m>0:\n  n+=1\n  m=0\n n\nf 4\n', '3\n5')
+t('n=int line\nwrite("dirty.tmp","")\na=u8[n]\nsum a\ns=read "dirty.tmp"\nb=u8[n]\nsum b,len s\n', '0\n0 0', '99\n')
+t('a=[1,2,3]\nput pop a\nput "\\n"\nlen a\nf(x)=\n global n\n n+=1\n x+1\nn=0\nput chr f 64\nput f 3\nput "{f 4}\\n"\nn\n', '3\n2\nA45\n3')         # put evaluates its argument once
+t('f(n)=\n t=[i<n, j<n: i==0 or j==0?0:t[i-1,j]>t[i,j-1]?t[i-1,j]:t[i,j-1]+(i*j%7==0)]\n t[-1,-1]\nf 300\nf 18', '299\n17')         # a table decided by its own cells
 CFG = {'native': {}, 'small': dict(small=True), 'sse2': dict(cpu='x86-64'), 'stress': dict(stress=True), 'minor': dict(stress=(1, 1500)), 'gen': dict(stress=(160, 4000)), 'avx2': dict(cpu='x86-64-v3')}
 def job(j):
     (src, want, inp, args), sel = j; res = {}; d = tempfile.mkdtemp()
     for c, o in CFG.items():
         if sel and c not in sel: continue
         try:
-            M.build(src, d+'/t', **o); r = subprocess.run([d+'/t', *args], input=inp.encode(), capture_output=True, timeout=5); res[c] = (r.stdout+r.stderr).decode(errors='replace').rstrip('\n')
+            M.build(src, d+'/t', **o); r = subprocess.run([d+'/t', *args], input=inp.encode(), capture_output=True, timeout=5, cwd=d); res[c] = (r.stdout+r.stderr).decode(errors='replace').rstrip('\n')
             if r.returncode not in (0, 101): res[c] += f' exit {r.returncode}'
         except Exception as e: res[c] = f'{type(e).__name__}: {str(e)[:900]}'
-    return src, want, res
+    shutil.rmtree(d, True); return src, want, res
 if __name__ == '__main__':
     from multiprocessing import Pool
     v = '-v' in sys.argv; sel = [a for a in sys.argv[1:] if a != '-v']; bad = 0

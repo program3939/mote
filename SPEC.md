@@ -3,7 +3,7 @@
 Indentation blocks (1 space is enough), `#` comments, no declarations, types, imports or main. Types are inferred for the whole program; a mismatch is a compile error.
 
 **Output** Every bare expression statement prints itself and a newline: `x`, `a,b` (space separated), `"{x:8.2} {n:04} {v:x} {s:q}"` (`q`: JSON string). Lists print space separated, floats in shortest exact form (`2.` prints `2`). `put e` prints without newline. `_=f(x)` discards. Literal braces in strings: `{{ }}`.
-**Input** `arg` (first argument as int), `args`, `line`, `lines`, `words`, `ints`, `input`, `read(path)`, `write(path,s)`, `bytes u8list` (raw output), `time`.
+**Input** `arg` (first argument as int), `args`, `line`, `lines`, `words`, `ints`, `input`, `read(path)`, `write(path,s)`, `bytes u8list` (raw output), `time`. For driving other programs: `run([prog,args…])` (exit code), `env(name)`, `has(path)`, `drop(path)`, `warn(text)`, `exepath()`.
 
 **Functions** `f(x,y)=x*y+1`, or `f(x)=` and an indented block whose last expression is the value; `return` also works. Several values: `return a,b` / `p,q=f(1)`. One argument needs no parentheses: `f x`, `len a`, `sqrt x`. `a.f(x)` is `f(a,x)`. Assignment makes a local; assigning a global needs `global x`.
 **Control** `if c: … elif … else`, `while c:`, `for GENS:`, `break`, `continue`, `c?a:b`, `and or not`, `in`, `not in`.

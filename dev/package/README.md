@@ -1,10 +1,10 @@
-# Mote 2.0
+# Mote 2.1
 
-Mote is a standalone, general-purpose programming language with three goals: few tokens, little hardware, high speed. The compiler produces standalone Linux programs without libc and without dependencies.
+Mote is a standalone, general-purpose programming language with three goals: few tokens, little hardware, high speed. The compiler produces standalone Linux and Windows programs without libc and without dependencies.
 
 ## Requirements
 
-- Linux on x86-64, on Windows for example through WSL
+- Linux on x86-64 (for Windows there is a package of its own)
 - Python 3.12 or newer
 - clang and lld in version 18
 
@@ -17,8 +17,8 @@ sudo apt install clang lld python3
 ## Getting started
 
 ```
-tar xzf mote-2.0.tar.gz
-cd mote-2.0
+tar xzf mote-2.1.tar.gz
+cd mote-2.1
 ./mote -e 'sum x<10: x*x'                             run a one-liner
 ./mote run tests/prog/csv.mo < tests/prog/csv.in      compile and run
 ./mote build examples/life.mo -o life && ./life       create a standalone program
@@ -43,6 +43,7 @@ If a program is meant for other machines, use `--cpu x86-64-v3` or `--cpu x86-64
 | `docs/ARCHITECTURE.md` | compiler, memory management, optimisations |
 | `SPEC.md` | complete language description on one page |
 | `examples/` | 30 everyday programs |
+| `self/` | the compiler written in Mote, `./mote build self/mote.mo` |
 | `lib/` | modules `big`, `json` and `md5` |
 | `tests/` | test programs, `python3 tests/docs.py` checks the installation |
 
@@ -51,7 +52,7 @@ If a program is meant for other machines, use `--cpu x86-64-v3` or `--cpu x86-64
 - Threads, networking, regular expressions, random numbers and separate compilation of modules are not available.
 - Access through `nil` crashes, without a message giving the line number.
 - Integers wrap at 64 bits, without a message.
-- Only Linux on x86-64 is mature. RISC-V and ARM have only been run in an emulator so far.
+- RISC-V and ARM have only been run in an emulator so far.
 - The compiler is young, silent errors are possible. Mote is not meant for production use.
 
 ## License

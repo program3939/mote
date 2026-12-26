@@ -120,7 +120,7 @@ class G:
         for _ in range(s.r.randrange(6, 16)): s.stmt(2)
         s.show(); return '\n'.join(s.m)+'\n', '\n'.join(s.p)+'\n'
 def one(seed):
-    m, p = G(seed).program(); d = tempfile.mkdtemp(); open(d+'/p.py', 'w').write(p); w = subprocess.run([sys.executable, d+'/p.py'], capture_output=True, text=True, timeout=20)
+    m, p = G(seed).program(); d = tempfile.mkdtemp(); open(d+'/p.py', 'w', encoding='utf-8').write(p); w = subprocess.run([sys.executable, d+'/p.py'], capture_output=True, text=True, timeout=20)
     if w.returncode: return seed, 'python: '+w.stderr[-200:], m
     want = '\n'.join(l.rstrip() for l in w.stdout.split('\n'))
     for c in ('native', 'stress', 'minor', 'gen', 'small'):
@@ -132,5 +132,5 @@ def one(seed):
 if __name__ == '__main__':
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 100; a = int(sys.argv[2]) if len(sys.argv) > 2 else 0; bad = 0
     for seed, e, m in ThreadPoolExecutor(4).map(one, range(a, a+n)):
-        if e: bad += 1; print('FAIL', seed, e[:400]); open(f'{tempfile.gettempdir()}/heapfuzz{seed}.mo', 'w').write(m)
+        if e: bad += 1; print('FAIL', seed, e[:400]); open(f'{tempfile.gettempdir()}/heapfuzz{seed}.mo', 'w', encoding='utf-8').write(m)
     print(f'{n-bad}/{n} random heap programs agree with Python'); sys.exit(bad > 0)

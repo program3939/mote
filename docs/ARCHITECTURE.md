@@ -14,22 +14,45 @@ file.mo
    |     lanes.py     generates SIMD code for them
    v
 LLVM IR  +  rt.c (as bitcode)
-   |  clang and lld 18: optimisation across both parts, static linking without libc
+   |  clang and lld 18: optimisation across both parts, linking without libc
    v
 executable
 ```
 
-| File | Lines | Purpose |
+There are two versions of the compiler with the same structure and the same result. The one in `self/` is written in Mote and needs neither Python nor any other language, the one in Python serves as the reference and builds the first `mote` on a new system.
+
+| Python | Lines | Mote | Lines | Purpose |
+|---|--:|---|--:|---|
+| `mote` | 123 | `self/mote.mo` | 239 | command line, calls clang and lld |
+| `parse.py` | 486 | `self/ast.mo` `self/parse.mo` | 891 | lexer, parser |
+| `infer.py` | 560 | `self/infer.mo` | 965 | type inference |
+| `rect.py` | 87 | `self/rect.mo` | 151 | matrix detection |
+| `gen.py` | 1722 | `self/gen.mo` `self/flow.mo` `self/expr.mo` | 3548 | code generation |
+| `kernel.py` | 319 | `self/kernel.mo` | 603 | selection and checking of number kernels |
+| `lanes.py` | 1711 | `self/lane.mo` | 2180 | SIMD generation |
+
+| Shared | Lines | Purpose |
 |---|--:|---|
-| `mote` | 86 | command line, calls clang and lld |
-| `parse.py` | 486 | lexer, parser |
-| `infer.py` | 556 | type inference |
-| `rect.py` | 87 | matrix detection |
-| `gen.py` | 1705 | code generation |
-| `kernel.py` | 317 | selection and checking of number kernels |
-| `lanes.py` | 1707 | SIMD generation |
-| `rt.c` | 644 | runtime |
+| `rt.c` | 774 | runtime |
 | `lib/*.mo` | 399 | modules written in Mote itself |
+
+## The compiler in Mote
+
+```
+python mote build self/mote.mo -o mote.exe        first version, built by the compiler in Python
+mote.exe build self/mote.mo -o new.exe            from then on it builds itself
+python tests/self.py                              compares both versions
+```
+
+`mote.exe` looks for `rt.c` and `lib/` in its own folder. `tests/self.py` checks that three generations in a row are identical byte by byte and that both versions write the same LLVM IR for all test programs. A change to the compiler has to be made in both versions.
+
+Mote has neither closures nor exceptions. The Python version uses both, so the Mote version differs in these places:
+
+- One struct `N` represents every node of the syntax tree. `ast.mo` documents which field means what for which kind.
+- What happens inside a loop body is described by a small struct with a kind (`Kt`, `Kc`) instead of a function passed along.
+- A kernel that turns out to be impossible sets the flag `xBAD` instead of raising an exception.
+
+The driver uses functions for contact with the system that every Mote program may use: `run env has drop warn exepath`, see [GUIDE.md](GUIDE.md#12-input-and-files). Their part of the runtime is only compiled in if a program uses them.
 
 ## Type inference
 
@@ -78,7 +101,7 @@ The address ranges are only reserved. Memory is used only where the program actu
 
 - Loops that rarely allocate open their region only after the first allocation. Otherwise they cost one comparison.
 - The threshold follows the survival rate, but wastes at most 36 MB on that estimate.
-- From 32 MB on, the runtime asks for huge memory pages. It returns larger leftovers to the operating system.
+- From 32 MB on, the runtime asks for huge memory pages (Linux only). It returns larger leftovers to the operating system.
 - A growing string (`s+=t`) gets spare room, so that repeated appending stays linear.
 
 ## Index checks
@@ -110,7 +133,7 @@ Quantifiers (`sum`, `max`, `count` and others) and lists built from generators w
 
 ## Runtime without libc
 
-`rt.c` calls the operating system directly and contains everything it needs: input and output, numbers from text and back (exactly rounded), maps, sorting and mathematics. Only the functions that are used end up in the program. That is why a hello world is 920 bytes.
+`rt.c` calls the operating system directly and contains everything it needs: input and output, numbers from text and back (exactly rounded), maps, sorting and mathematics. Only the functions that are used end up in the program. That is why a hello world is 920 bytes on Linux.
 
 The runtime is compiled once per configuration and stored as `mote-rt-<checksum>.o` in the temporary folder.
 
@@ -119,8 +142,23 @@ The runtime is compiled once per configuration and stored as `mote-rt-<checksum>
 | Platform | Status |
 |---|---|
 | Linux on x86-64 | complete, SIMD with SSE2, AVX2 or AVX-512 |
+| Windows 10 and 11 on x86-64 | complete, SIMD with SSE2 or AVX2 tested, AVX-512 not tested |
 | Linux on RISC-V 64 | runs in an emulator, without SIMD |
 | Linux on ARM 64 | example programs run in an emulator, the full test suite has not been run there |
+
+## Windows
+
+Generated programs are ordinary console programs that import nothing but `kernel32.dll`. All Windows code in `rt.c` is behind `_WIN32`, the compiler decides by the target triple. Four things differ from Linux.
+
+**Memory.** Linux reserves the areas from 4 to 40 GB with a single `mmap` and provides pages on first access. Windows only provides memory that was committed, and everything committed counts against the page file. The runtime therefore reserves the areas with `VirtualAlloc`. An exception handler commits the next piece of 1 MB when the program touches it for the first time, so the generated code needs no additional checks. A collection returns larger unused parts with `MEM_DECOMMIT`. If the system has no memory left, the program ends with a message and exit code 101.
+
+**Fixed addresses.** References are 32 bits wide because all objects lie between 4 and 40 GB. The program itself is linked to 256 MB, without relocations. Everything below 4 GB can be addressed like static data. If something else already occupies the areas, the program ends with a message. This has only been observed with address randomisation of high entropy forced for the single program, see [the limits](../README.md#limits).
+
+**Calling convention.** Inside a program the System V convention applies on Windows as well (`x86_64_sysvcc`), because more registers stay available. Only the calls to `kernel32.dll` follow the Windows convention. There is no red zone, because Windows uses the stack below the stack pointer when an exception occurs.
+
+**Linking.** `lld-link` runs twice. The first run optimises across the whole program and writes an object file. The second one links this file again and thereby drops functions that the first one had to keep for its optimisation. The import library for `kernel32.dll` is generated from a list of names in the compiler, no Windows SDK is needed.
+
+Text is UTF-8 everywhere. Names, arguments and console output are converted at the border to the system, the code page of the console is not touched. Output is never converted, input may end its lines with CR LF.
 
 ## Inspecting the compiler
 

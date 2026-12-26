@@ -6,7 +6,7 @@ Mote is a standalone, general-purpose programming language with exactly three go
 2. **little hardware** – small programs, little RAM, little processor time
 3. **high speed** – measured against optimised Rust
 
-Everything else is secondary. The compiler produces standalone Linux programs without libc, without a runtime environment and without dependencies.
+Everything else is secondary. The compiler produces standalone programs for Linux and Windows without libc, without a runtime environment and without dependencies. It is written in Mote itself.
 
 ```
 f(n)=n<=1?n:f(n-1)+f(n-2)
@@ -39,6 +39,8 @@ This is a complete program: it adds up the first Fibonacci numbers up to the arg
 | [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | running the measurements and tests yourself |
 
 ## Status compared with Rust
+
+These numbers were measured on Linux. Measurements on Windows are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md#windows).
 
 The measurements use 35 foreign tasks in three test rounds. The compiler was frozen each time before the tasks were opened. The Rust side is the unchanged original code with `opt-level=3`, LTO and `target-cpu=native`.
 
@@ -73,6 +75,23 @@ All values, including the bad ones, are in [REPORT.md](REPORT.md).
 
 ## Quick start
 
+### Windows
+
+Mote needs 64-bit Windows 10 or 11 and LLVM 18, nothing else. No Python, no Visual Studio and no Windows SDK.
+
+1. Install [LLVM 18.1.8](https://github.com/llvm/llvm-project/releases/tag/llvmorg-18.1.8) (`LLVM-18.1.8-win64.exe`). It does not have to be in `PATH`.
+2. Unpack [mote-2.1-windows.zip](https://github.com/program3939/mote/releases/download/v2.1/mote-2.1-windows.zip) and open a terminal in the folder `mote-2.1`.
+
+```
+.\mote -e "sum x<10: x*x"
+.\mote run examples\life.mo
+.\mote build examples\life.mo -o life.exe
+```
+
+`cmd.exe` and PowerShell need double quotes around a one-liner. If the program contains double quotes itself, a file is easier.
+
+### Linux
+
 Mote needs Linux on x86-64, Python 3.12 or newer as well as clang and lld in version 18. On Ubuntu 24.04:
 
 ```
@@ -82,7 +101,7 @@ tar xzf mote-2.0.tar.gz
 cd mote-2.0
 ```
 
-The [download package](https://github.com/program3939/mote/releases/latest) contains the compiler, modules, guide, examples and tests. To get the measurements as well, clone the repository:
+This [download package](https://github.com/program3939/mote/releases/tag/v2.0) contains version 2.0 of the compiler with modules, guide, examples and tests. The changes of version 2.1 have been compiled for Linux, but not run there yet. To get them, and the measurements as well, clone the repository:
 
 ```
 git clone https://github.com/program3939/mote.git
@@ -104,7 +123,7 @@ Trying it out:
 | `--target triple` | other platform, for example `riscv64-unknown-linux-gnu` |
 | `--ir file` | save the generated LLVM IR |
 
-If a program is meant for other machines, use `--cpu x86-64-v3` or `--cpu x86-64`. Otherwise it uses instructions that may be missing there. If clang has a different name on the system, set the environment variable `MOTE_CC`, for example `MOTE_CC=clang-18`.
+If a program is meant for other machines, use `--cpu x86-64-v3` or `--cpu x86-64`. Otherwise it uses instructions that may be missing there. If clang has a different name on the system, set the environment variable `MOTE_CC`, for example `MOTE_CC=clang-18`. On Windows it takes the path of `clang.exe`.
 
 ## Examples
 
@@ -183,7 +202,7 @@ file.mo -> parser -> type inference -> matrix detection -> code generation with 
 - **Compact data.** References are 32 bits wide, objects have no header for type or count, lists of numbers are only as wide as needed.
 - **Index checks in front of the loop.** Every access is checked, but rarely in the innermost loop.
 - **Own SIMD generation** for loops that only compute with numbers. Everything else takes the ordinary route through LLVM.
-- **Runtime without libc.** Only the functions that are used end up in the program. A hello world is 920 bytes, 776 bytes with `--small`.
+- **Runtime without libc.** Only the functions that are used end up in the program. A hello world is 920 bytes on Linux, 776 bytes with `--small`.
 
 Details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -195,17 +214,19 @@ Details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - **Integers** wrap at 64 bits, without a message.
 - **Floating point sums** may be reordered, the last digits can differ.
 - **Upper limits:** about 32 GB of heap, 512 MB per string.
-- **Platforms:** only Linux on x86-64 is mature. RISC-V and ARM run in an emulator, without SIMD tests of their own.
+- **Platforms:** Linux on x86-64 is the most mature, 64-bit Windows passes the same tests. RISC-V and ARM run in an emulator, without SIMD tests of their own.
+- **Windows:** programs need the addresses from 4 to 40 GB. If address randomisation with high entropy is forced for a single program (Exploit protection), some starts fail with a message. With "Do not allow stripped images" the program does not start at all. Paths are limited to 260 characters. The small unsigned programs may be reported by virus scanners.
 - **Maturity:** the compiler is young. Testing revealed several silent memory errors. They are fixed, more are possible. Mote is not meant for production use.
 
 ## Layout of the repository
 
 | Path | Contents |
 |---|---|
-| `mote` | command line of the compiler |
+| `self/` | the compiler, written in Mote |
+| `mote` `mote.cmd` | command line of the compiler in Python, the reference for `self/` |
 | `parse.py` `infer.py` `rect.py` `gen.py` | parser, type inference, matrix detection, code generation |
 | `kernel.py` `lanes.py` | SIMD kernels for number loops |
-| `rt.c` | runtime: memory, maps, strings, input and output, mathematics |
+| `rt.c` | runtime for Linux and Windows: memory, maps, strings, input and output, mathematics |
 | `lib/` | modules `big`, `json`, `md5`, written in Mote |
 | `docs/` | guide, architecture, benchmarks |
 | `tests/` | test programs, random tests and their scripts |
@@ -217,8 +238,9 @@ Details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 ## Tests
 
 ```
-python3 tests/run.py          # 156 programs in 7 configurations
+python3 tests/run.py          # 160 programs in 7 configurations
 python3 tests/docs.py         # all examples of the guide
+python3 tests/self.py         # the compiler in Mote against the one in Python
 ```
 
 Three of the seven configurations deliberately trigger the collector all the time. In addition there are random tests against Python for number programs, data structures and sorting, and a comparison of the number conversion with the C library. All commands are listed in [docs/BENCHMARKS.md](docs/BENCHMARKS.md#checking-correctness).
