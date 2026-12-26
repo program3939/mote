@@ -27,6 +27,7 @@ Das ist ein vollständiges Programm: Es summiert die ersten Fibonacci-Zahlen bis
 - [Tests](#tests)
 - [Messungen nachstellen](#messungen-nachstellen)
 - [Quellen der Vergleichsprogramme](#quellen-der-vergleichsprogramme)
+- [Lizenz](#lizenz)
 
 | Dokument | Inhalt |
 |---|---|
@@ -75,9 +76,16 @@ Alle Werte, auch die schlechten, stehen in [BERICHT.md](BERICHT.md).
 Benötigt werden Linux auf x86-64, Python 3.12 oder neuer sowie clang und lld in Version 18. Unter Ubuntu 24.04:
 
 ```
-sudo apt install clang lld python3 git
-git clone <Adresse dieses Repositorys> mote
-cd mote
+sudo apt install clang lld python3
+wget https://github.com/program3939/mote/releases/download/v2.0/mote-2.0.tar.gz
+tar xzf mote-2.0.tar.gz
+cd mote-2.0
+```
+
+Das [Download-Paket](https://github.com/program3939/mote/releases/latest) enthält Compiler, Module, Anleitung, Beispiele und Tests. Wer auch die Messungen braucht, klont das Repository:
+
+```
+git clone https://github.com/program3939/mote.git
 ```
 
 Ausprobieren:
@@ -85,7 +93,7 @@ Ausprobieren:
 ```
 ./mote -e 'sum x<10: x*x'                                Einzeiler ausführen
 ./mote run tests/prog/csv.mo < tests/prog/csv.in         übersetzen und starten
-./mote build holdout2/fibonacci.mo -o fib && ./fib 40    eigenständiges Programm erzeugen
+./mote build tests/prog/sha256.mo -o sha && ./sha        eigenständiges Programm erzeugen
 ```
 
 | Option | Wirkung |
@@ -203,6 +211,7 @@ Einzelheiten stehen in [docs/AUFBAU.md](docs/AUFBAU.md).
 | `tests/` | Testprogramme, Zufallstests und ihre Skripte |
 | `dev/` | Entwicklungsaufgaben, Messskripte, Einrichtung der Vergleichsprogramme |
 | `holdout/` `holdout2/` `holdout3/` | die drei Testrunden mit Programmen und Rohdaten |
+| `LICENSE.md` `KOMMERZIELL.md` `NOTICE.md` `DRITTE.md` | Lizenz, Regelung für Unternehmen, Hinweise zu fremden Vorlagen |
 | `v1/` | erste Fassung der Sprache mit ihrer kritischen Prüfung, nur noch zum Nachlesen |
 
 ## Tests
@@ -241,3 +250,14 @@ Fremder Quelltext ist in diesem Repository nicht enthalten, `dev/setup.sh` lädt
 | [kostya/LangArena](https://github.com/kostya/LangArena) | 3 | MIT |
 | [lh3/biofast](https://github.com/lh3/biofast) | 3 | keine Angabe |
 | [hanabi1224/Programming-Language-Benchmarks](https://github.com/hanabi1224/Programming-Language-Benchmarks) | Entwicklung | MIT |
+
+Die Urhebervermerke stehen in [DRITTE.md](DRITTE.md).
+
+## Lizenz
+
+Mote ist kostenlos für private und andere nichtkommerzielle Zwecke, auch für Schulen, Hochschulen, gemeinnützige Organisationen und Behörden. **Unternehmen und Selbstständige brauchen eine kostenpflichtige Lizenz.** Das gilt auch für Programme, die mit Mote übersetzt wurden, denn sie enthalten Teile der Laufzeit.
+
+- Lizenztext: [PolyForm Noncommercial License 1.0.0](LICENSE.md)
+- Kommerzielle Nutzung und Anfragen: [KOMMERZIELL.md](KOMMERZIELL.md)
+
+Der Quelltext ist öffentlich einsehbar, Mote ist wegen dieser Einschränkung aber keine Open-Source-Software im üblichen Sinn.

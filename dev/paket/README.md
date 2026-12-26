@@ -53,3 +53,12 @@ Wer ein Programm auf andere Rechner weitergibt, sollte `--cpu x86-64-v3` oder `-
 - Ganze Zahlen laufen bei 64 Bit um, ohne Meldung.
 - Ausgereift ist nur Linux auf x86-64. RISC-V und ARM laufen bisher nur im Emulator.
 - Der Compiler ist jung, stille Fehler sind möglich. Für den produktiven Einsatz ist Mote nicht gedacht.
+
+## Lizenz
+
+Mote ist kostenlos für private und andere nichtkommerzielle Zwecke, auch für Schulen, Hochschulen, gemeinnützige Organisationen und Behörden. **Unternehmen und Selbstständige brauchen eine kostenpflichtige Lizenz.** Das gilt auch für Programme, die mit Mote übersetzt wurden, denn sie enthalten Teile der Laufzeit.
+
+- Lizenztext: [PolyForm Noncommercial License 1.0.0](LICENSE.md)
+- Kommerzielle Nutzung und Anfragen: [KOMMERZIELL.md](KOMMERZIELL.md)
+
+Der Quelltext ist öffentlich einsehbar, Mote ist wegen dieser Einschränkung aber keine Open-Source-Software im üblichen Sinn.
