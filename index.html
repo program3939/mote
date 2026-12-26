@@ -1,0 +1,479 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-HAdxq5T1WXYvK/5isHfPAvgbD6nyXIg1AKAHhoQZdGo='; style-src 'sha256-ZwvP7zvJcJb7GraPu7YZgW83mEn1zNAGRPCkTj/hXUY='; font-src data:; img-src data:; worker-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; require-trusted-types-for 'script'; trusted-types mote"><meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mote: a compiled language in a third of the tokens</title>
+<meta name="description" content="Mote is a compiled programming language that needs 3.1 times fewer tokens than Rust and runs at about the same speed. Measured on 35 programs written by other people.">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23000'/%3E%3Cpath d='M6 25V13q0-6 6-6h8q6 0 6 6v12M16 7v18' fill='none' stroke='%2339ff14' stroke-width='4'/%3E%3C/svg%3E">
+<style>@font-face{font-family:Mote;src:url(data:font/woff2;base64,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) format("woff2");font-display:block}:root{--n:#39ff14;--k:#000;--w:#fff;--dim:#b4b4b4;--rule:#333;--pad:clamp(20px,5vw,96px);--mono:ui-monospace,"Cascadia Code","SF Mono",Menlo,Consolas,monospace;color-scheme:dark;scrollbar-color:#555 transparent}*{box-sizing:border-box;margin:0}html{background:var(--k);scroll-behavior:smooth;-webkit-text-size-adjust:100%}body{color:var(--w);font:18px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;overflow-x:clip}h1,h2,h3,.logo,.big,.btn,.lnk,.count,nav a{font-family:Mote,sans-serif;font-weight:400}h1,h2{line-height:1.02;text-wrap:balance}h1{font-size:clamp(34px,4.1vw,68px)}h2{font-size:clamp(40px,6.4vw,112px);max-width:14em}h3{font-size:28px;line-height:1.15}p{text-wrap:pretty}a{color:inherit}button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}pre,code,textarea,.hex{font-family:var(--mono);font-variant-ligatures:none}pre{font-size:15px;line-height:24px;overflow-x:auto;tab-size:2}code{font-size:.9em}:focus-visible{outline:3px solid var(--w);outline-offset:3px}.neon :focus-visible,header[data-tone=n] :focus-visible,.go:focus-visible{outline-color:var(--k)}::selection{background:var(--n);color:var(--k)}.neon ::selection{background:var(--k);color:var(--n)}.sr{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}.skip{position:fixed;left:var(--pad);top:-80px;z-index:9;background:var(--w);color:var(--k);padding:12px 18px}.skip:focus{top:12px}header{position:fixed;inset:0 0 auto;z-index:5;display:flex;align-items:center;justify-content:space-between;height:64px;padding:0 var(--pad);background:var(--k);color:var(--w)}header[data-tone=n]{background:var(--n);color:var(--k)}header[data-tone=h]{background:none}.logo{font-size:32px;line-height:1;text-decoration:none;color:var(--n)}header[data-tone=n] .logo{color:var(--k)}header nav{display:flex;align-items:center;gap:clamp(14px,2.2vw,36px)}nav a{font-size:18px;text-decoration:none;padding:10px 0}header nav a:not(.go),.docs nav a{background:linear-gradient(currentColor,currentColor) 0 82%/0 2px no-repeat;transition:background-size .25s}header nav a:not(.go):hover,.docs nav a:hover{background-size:100% 2px}.go{background:var(--n);color:var(--k);padding:7px 16px 9px}.go:hover{background:var(--w)}header[data-tone=n] .go{background:var(--k);color:var(--n)}header[data-tone=n] .go:hover{color:var(--w)}.menu{display:none;font:400 18px/1 Mote,sans-serif;padding:12px 0}#menu{border:0;margin:0;width:100%;max-width:none;height:100%;max-height:none;background:var(--n);color:var(--k);padding:10px var(--pad)}#menu:popover-open{display:grid;align-content:start}#menu button{justify-self:end;font:400 18px/1 Mote,sans-serif;padding:14px 0 40px}#menu a{font-size:44px;line-height:1.2;padding:8px 0;border-top:2px solid}#menu :focus-visible{outline-color:var(--k)}section{padding:clamp(88px,11vw,176px) var(--pad)}.neon{background:var(--n);color:var(--k)}.head{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,26em);gap:32px clamp(32px,6vw,112px);align-items:end;margin-bottom:clamp(40px,5vw,80px)}.head p{font-size:20px}.hero{padding:0;height:280vh;height:280svh}.stage{position:sticky;top:0;height:100vh;height:100svh;overflow:hidden}#field{position:absolute;inset:0;width:100%;height:100%}.intro{position:absolute;inset:auto var(--pad) clamp(24px,5vh,56px);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,26em);gap:24px clamp(32px,6vw,112px);align-items:end}.side>*+*{margin-top:18px}.live{color:var(--dim);font-size:16px;}.acts{display:flex;flex-wrap:wrap;gap:12px 28px;align-items:center}.btn{display:inline-block;font-size:21px;line-height:1;padding:15px 24px 18px;background:var(--n);color:var(--k);text-decoration:none;transition:background-color .15s}.btn:hover{background:var(--w)}.btn:active,.go:active{transform:translateY(1px)}.neon .btn{background:var(--k);color:var(--n)}.neon .btn:hover{color:var(--w)}.lnk{font-size:21px;line-height:1;padding:12px 0 14px;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:7px}.lnk:hover{color:var(--n)}.neon .lnk:hover{color:inherit;text-decoration-thickness:5px}.flood{position:absolute;inset:0;background:var(--n);color:var(--k);display:flex;flex-direction:column;justify-content:center;gap:24px;padding:64px var(--pad) 0;clip-path:circle(0 at 50% 50%);font-size:20px}.big{font-size:clamp(44px,7.2vw,140px);line-height:.98}.big b{font-weight:400;display:block;font-size:2.1em;line-height:.9}.tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:32px}.tabs button{font:400 19px/1 Mote,sans-serif;padding:12px 16px 14px;border:2px solid var(--rule)}.tabs button:hover{border-color:currentColor}.tabs button[aria-pressed=true]{background:var(--n);border-color:var(--n);color:var(--k)}.neon .tabs button{border-color:var(--k)}.neon .tabs button:hover{background:#0002}.neon .tabs button[aria-pressed=true]{background:var(--k);color:var(--n)}.count{display:flex;flex-wrap:wrap;gap:0 40px;font-size:clamp(28px,3.4vw,56px);line-height:1.2;margin-bottom:20px}#tokens{display:block;width:100%;height:clamp(240px,30vw,460px)}.pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:32px clamp(32px,5vw,88px);margin-top:16px;align-items:start}.pair h3{border-top:2px solid;padding:14px 0 18px}.pair pre,.try pre{white-space:pre-wrap;overflow-wrap:anywhere}.pair pre{font-size:16px;line-height:26px}.pair h3{white-space:nowrap}#language{padding-top:96px}.from{margin-top:18px;font-size:17px}.pair i,.docs i,.ed i{font-style:normal}.neon .t-k{font-weight:700}.neon .t-c{font-style:italic}.lab{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);border:2px solid var(--rule)}.ed{position:relative;display:grid;overflow:auto;height:600px;padding:20px 0}.ed>*{grid-area:1/1;margin:0;border:0;padding:0 20px 0 64px;font:15px/24px var(--mono);white-space:pre;overflow:visible;min-width:100%;width:max-content}.ed>*{font-variant-ligatures:none}.ed pre{pointer-events:none;counter-reset:l}.ed pre span{display:block;min-height:24px;position:relative}.ed pre span:before{counter-increment:l;content:counter(l);position:absolute;left:-64px;width:44px;text-align:right;color:#8a8a8a}.ed pre span.on{background:linear-gradient(#39ff1440,#39ff1440)}.ed pre span.bad{background:linear-gradient(#ffffff38,#ffffff38)}.ed textarea{width:100%;height:100%;min-height:560px;resize:none;background:none;color:transparent;caret-color:var(--w);outline:0;overflow:hidden}.lab:has(textarea:focus-visible){border-color:var(--n)}.t-k{color:var(--n)}.t-c{color:#9a9a9a}.t-n{color:#b5ffa6}.neon .t-k,.neon .t-c,.neon .t-n{color:inherit}.res{display:grid;grid-template-rows:minmax(0,1fr) auto;border-left:2px solid var(--rule);height:600px;min-width:0}.out{position:relative;overflow:auto;padding:20px}.out pre{font-size:18px;line-height:28px;white-space:pre-wrap;overflow-wrap:anywhere;position:relative;pointer-events:none}.stat{padding:14px 20px;border-top:2px solid var(--rule);font-size:16px;color:var(--dim);font-variant-numeric:tabular-nums}.proof{display:grid;grid-template-columns:minmax(0,22em) minmax(0,1fr);gap:40px clamp(32px,6vw,112px);align-items:start;margin-top:16px}.sum{position:sticky;top:104px;display:grid;gap:16px;font-size:20px}.sum .big2{color:var(--n);margin:0}.dim{color:var(--dim);font-size:17px}.r{display:grid;grid-template-columns:clamp(120px,15vw,230px) minmax(0,1fr);align-items:center;gap:14px;height:25px;font-size:16px;line-height:25px}.r>span:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.b{position:relative;height:100%}.b i{position:absolute;top:5px;height:15px;transform-origin:0 50%;transition:left .5s,width .5s}.b .m{background:var(--n);border-radius:0 4px 4px 0}.b .u{background:var(--w);border-radius:4px 0 0 4px;transform-origin:100% 50%}.b em{position:absolute;top:5px;font:400 15px/15px var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}.b:before{content:"";position:absolute;left:var(--one);top:0;bottom:0;border-left:2px solid #6a6a6a}.axis{display:flex;justify-content:space-between;font-size:16px;margin:0 0 10px;padding-left:calc(clamp(120px,15vw,230px) + 14px)}.axis span+span{color:var(--n)}details{margin-top:48px;border-top:2px solid var(--rule)}summary{font:400 24px/1 Mote,sans-serif;padding:20px 0;cursor:pointer}summary:hover{color:var(--n)}.scroll{overflow-x:auto}.how{color:var(--dim);font-size:16px;max-width:60em;margin-top:24px}.done{display:flex;flex-wrap:wrap;align-items:center;gap:16px 28px;margin-top:28px;font:400 clamp(24px,2.4vw,38px)/1.15 Mote,sans-serif}.done[hidden]{display:none}table{border-collapse:collapse;width:100%;min-width:860px;font-variant-numeric:tabular-nums}th,td{text-align:right;padding:13px 0 13px 24px;border-top:1px solid var(--rule);font-weight:400;vertical-align:bottom}thead th{border:0;color:var(--dim);font-size:16px;line-height:1.3}th:first-child{text-align:left;padding-left:0}.studies{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 clamp(28px,4vw,72px)}.studies article{display:flex;flex-direction:column;gap:14px;border-top:2px solid var(--k);padding:22px 0 52px}.studies h3{font-size:clamp(28px,2.5vw,40px);min-height:2.3em}.studies .so{margin-top:auto}.ref,.tip a,.studies a{text-underline-offset:4px}.ref{font-size:16px}.tip{font-size:clamp(20px,1.8vw,26px);line-height:1.4;max-width:44em;border-top:2px solid;padding-top:24px}.calc{background:var(--k);color:var(--w);margin-top:88px;padding:clamp(28px,4vw,64px)}.calc h3{font-size:clamp(28px,2.8vw,44px);margin-bottom:28px}.calc .big2{color:var(--n)}.neon .calc :focus-visible{outline-color:var(--w)}.in{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:28px clamp(32px,5vw,88px);margin-bottom:36px}.in label{display:grid;gap:12px;align-content:space-between}output{font:400 32px/1 Mote,sans-serif}input[type=range]{width:100%;height:32px;accent-color:var(--n);cursor:pointer}input[type=number]{font:400 32px/1 Mote,sans-serif;width:100%;background:none;color:inherit;border:0;border-bottom:2px solid;padding:6px 0 10px}.big2{font:400 clamp(52px,6.6vw,118px)/1 Mote,sans-serif;margin-bottom:18px}.ledger{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:56px clamp(32px,5vw,88px)}.ledger h3{font-size:clamp(26px,2.6vw,42px);padding-bottom:20px}ul,ol{list-style:none;padding:0}.ledger li{border-top:2px solid;padding:16px 0 18px 44px;position:relative;font-size:19px}.ledger li:before{content:"";position:absolute;left:2px;top:22px;width:18px;height:18px;border-radius:50%;background:var(--n);border:3px solid var(--n)}.ledger .aim li:before{background:none;border-color:var(--w)}.aim li{border-top-style:dashed}.ledger b{font-weight:700}.docs{display:grid;grid-template-columns:minmax(0,15em) minmax(0,1fr);gap:40px clamp(32px,6vw,112px)}.docs nav{position:sticky;top:96px;align-self:start;display:grid;justify-items:start}.docs nav a{font-size:20px;padding:8px 0}.docs article,.tabs,.lab{scroll-margin-top:84px}.docs article{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px clamp(24px,4vw,64px);border-top:2px solid var(--rule);padding:28px 0 56px;align-items:start}.docs article h3{grid-column:1/-1;font-size:34px}.docs article code{color:#b5ffa6}.docs article pre{background:#141414;padding:20px}.try{position:relative}.try button{display:block;width:100%;text-align:left;background:#141414;font:400 18px/1 Mote,sans-serif;color:var(--n);padding:4px 20px 22px}.try button:hover{color:var(--w)}.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:40px clamp(24px,4vw,64px)}.steps li{border-top:2px solid;padding-top:18px;min-width:0}.steps li>*+*{margin-top:16px}.steps h3{font-size:34px}.steps pre{background:var(--k);color:var(--w);padding:18px 20px}.terms{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:20px clamp(24px,4vw,64px);margin-top:72px;border-top:2px solid;padding-top:22px}.terms h3{font-size:clamp(28px,2.8vw,44px)}.terms div{display:grid;gap:14px}.terms a,.how a,footer a{text-underline-offset:4px}.check{display:grid;gap:8px;margin-top:56px;border-top:2px solid;padding-top:20px}.sha{font:16px/22px var(--mono);overflow-wrap:anywhere}footer{padding:72px var(--pad) 48px;display:grid;gap:10px;color:var(--dim)}footer .logo{font-size:clamp(72px,15vw,260px);line-height:.8;margin:0 0 36px -.05em}@media(max-width:900px){body{font-size:17px}.head,.intro,.pair,.lab,.ledger,.docs,.docs article,.steps,.studies,.proof,.in,.terms{grid-template-columns:minmax(0,1fr)}.head{gap:22px}header nav a:not(.go){display:none}.menu{display:block}.intro{gap:18px}.res{border-left:0;border-top:2px solid var(--rule)}.ed{height:420px}.ed textarea{min-height:380px;font-size:16px}.ed pre{font-size:16px}.r{grid-template-columns:146px minmax(0,1fr);font-size:15px;gap:8px}.axis{padding-left:154px}.sum{position:static}.studies h3{min-height:0}.studies article{padding-bottom:36px}.docs nav{position:static;display:flex;flex-wrap:wrap;gap:0 22px}.docs nav a{padding:10px 0}}@media(prefers-reduced-motion:no-preference){@supports(animation-timeline:view()){#why,#download{animation:swell linear both;animation-timeline:view();animation-range:entry 0% entry 85%}@keyframes swell{from{clip-path:circle(3vmin at 50% 12vh)}to{clip-path:circle(200vmax at 50% 12vh)}}}}@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}.hero{height:auto}.stage{position:relative;height:auto;overflow:visible}.stage>#field{height:100vh}.intro{position:relative;inset:auto;margin:0 var(--pad);padding:58vh 0 48px}.flood{position:relative;clip-path:none;padding-block:96px 24px}}</style>
+</head>
+<body>
+<a class="skip" href="#language">Skip to content</a>
+
+<header id="top" data-tone="k">
+<a class="logo" href="#start" aria-label="Mote, back to top">mote</a>
+<nav aria-label="Main">
+<a href="#language">Language</a>
+<a href="#try">Try it</a>
+<a href="#proof">Proof</a>
+<a href="#why">Why short</a>
+<a href="#docs">Docs</a>
+<a class="go" href="#download">Download</a>
+<button class="menu" popovertarget="menu">Menu</button>
+</nav>
+</header>
+<nav id="menu" popover aria-label="Menu">
+<button popovertarget="menu" popovertargetaction="hide">Close</button>
+<a href="#language">Language</a><a href="#try">Try it</a><a href="#proof">Proof</a><a href="#why">Why short</a><a href="#docs">Docs</a><a href="#download">Download</a>
+</nav>
+
+<main>
+<section id="start" class="hero" data-tone="k">
+<div class="stage">
+<canvas id="field" aria-hidden="true"></canvas>
+<div class="intro">
+<h1><span class="sr">Mote: </span>A third of the tokens. About the speed of Rust.</h1>
+<div class="side">
+<p>Mote is a compiled language that drops what a compiler can work out alone: types, imports, main, semicolons, memory management.</p>
+<p class="acts"><a class="btn" href="#download">Download Mote</a><a class="lnk" href="#try">Try it right here</a></p>
+<p class="live">Free for private and non-commercial use. Companies need a licence.</p>
+</div>
+</div>
+<div class="flood" id="flood">
+<p class="big"><b>3.1×</b> fewer tokens than Rust</p>
+<p>Average over 35 programs whose Rust side was written by other people. 34 of the 35 came out shorter.</p>
+</div>
+</div>
+</section>
+
+<section id="language" class="neon" data-tone="n">
+<div class="head">
+<h2>Same job, less to read</h2>
+<p>Every square is one token of the original Rust program. The solid ones are all that Mote needs for the same result.</p>
+</div>
+<div class="tabs" id="ttabs" role="group" aria-label="Choose a program"></div>
+<div class="pair">
+<div><h3>The whole Mote program</h3><pre id="cm" tabindex="0" aria-label="Mote source"></pre></div>
+<div>
+<div class="count" aria-live="polite" id="tcount"></div>
+<canvas id="tokens" role="img" aria-label="One square per token"></canvas>
+<p class="from" id="tfrom"></p>
+</div>
+</div>
+</section>
+
+<section id="try" data-tone="k">
+<div class="head">
+<h2>Write Mote. It runs as you type.</h2>
+<p>This editor runs real Mote programs in a small interpreter. It is made for trying things out; the download turns the same code into machine code.</p>
+</div>
+<div class="tabs" id="ptabs" role="group" aria-label="Choose an example"></div>
+<div class="lab">
+<div class="ed" id="ed"><pre aria-hidden="true"></pre><textarea id="src" aria-label="Edit Mote source" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off"></textarea></div>
+<div class="res">
+<div class="out"><pre id="out" role="status"></pre></div>
+<p class="stat" id="stat">Loads when you get here.</p>
+</div>
+</div>
+<p class="done" id="done" hidden>That is right: 2450. You just wrote Mote. <a class="btn" href="#download">Take it to your machine</a></p>
+</section>
+
+<section id="proof" data-tone="k">
+<div class="head">
+<h2>Every result, also the ones Rust wins</h2>
+<p>35 programs from public benchmark collections. The Rust side is the unchanged original, fully optimised. The Mote compiler was frozen before the tasks were opened.</p>
+</div>
+<div class="tabs" id="mtabs" role="group" aria-label="Choose a measure"></div>
+<div class="proof">
+<div class="sum" aria-live="polite"><p class="big2" id="mbig"></p><p id="mtext"></p><p class="dim" id="mnote"></p></div>
+<div class="field" id="field35" role="img"></div>
+</div>
+<details><summary>All numbers as a table</summary><div class="scroll" tabindex="0" role="region" aria-label="All measurements"><table id="tab"></table></div></details>
+<p class="how">Best of 3 to 5 alternating runs. Tokens counted with the o200k tokenizer, without comments. Rust built with opt-level 3, LTO and target-cpu=native. The raw data and the rules, written down before the work began, are <a href="https://github.com/program3939/mote" rel="noopener noreferrer">on GitHub</a>.</p>
+</section>
+
+<section id="why" class="neon" data-tone="n">
+<div class="head">
+<h2>Why shorter code wins</h2>
+<p>What research says about reading, memory, language and choice. None of these studies tested Mote. They explain why its design makes sense.</p>
+</div>
+<div class="studies">
+<article><h3>Your brain pays for length</h3><p>19 people read code inside a brain scanner. The size of the text drove their attention, and the size of its vocabulary burdened their working memory.</p><p class="so"><b>In Mote</b> there are no types, imports or brackets around blocks to keep in mind.</p><p class="ref"><a href="https://doi.org/10.1109/ICSE43902.2021.00056" rel="noopener noreferrer">Peitek et al., ICSE 2021</a></p></article>
+<article><h3>You hold about four things at once</h3><p>A review of many memory experiments puts the limit at roughly four chunks, not seven.</p><p class="so"><b>In Mote</b> the edit distance of two words is a function of three lines.</p><p class="ref"><a href="https://doi.org/10.1017/S0140525X01003922" rel="noopener noreferrer">Cowan, Behavioral and Brain Sciences 2001</a></p></article>
+<article><h3>Languages evolve to be efficient</h3><p>From single words to whole sentences, human languages show a steady pressure towards efficient communication.</p><p class="so"><b>In Mote</b> what you do most costs least. Printing a value needs no word at all.</p><p class="ref"><a href="https://doi.org/10.1016/j.tics.2019.02.003" rel="noopener noreferrer">Gibson et al., Trends in Cognitive Sciences 2019</a></p></article>
+<article><h3>AI models lose the middle</h3><p>Language models find information well at the start and the end of a long input, and clearly worse in the middle.</p><p class="so"><b>In Mote</b> the same program is a third as long, so more of your project fits into a short input.</p><p class="ref"><a href="https://doi.org/10.1162/tacl_a_00638" rel="noopener noreferrer">Liu et al., TACL 2024</a></p></article>
+<article><h3>Rust costs time to learn</h3><p>Developers in 16 interviews and 178 survey answers praised Rust’s tools and documentation. They also named a steep learning curve and worries about hiring.</p><p class="so"><b>In Mote</b> the complete language description fits on one page.</p><p class="ref"><a href="https://www.usenix.org/conference/soups2021/presentation/fulton" rel="noopener noreferrer">Fulton et al., SOUPS 2021</a></p></article>
+<article><h3>Speed alone rarely decides</h3><p>Libraries, existing code and experience decide which language people pick. Performance hardly does.</p><p class="so"><b>So rewrite nothing.</b> Mote has few libraries yet. Take one small tool you need this week and write it in Mote.</p><p class="ref"><a href="https://doi.org/10.1145/2509136.2509515" rel="noopener noreferrer">Meyerovich and Rabkin, OOPSLA 2013</a></p></article>
+</div>
+<p class="tip">One warning from the same field: 72 professional developers understood code 19 % faster when names were whole words instead of letters. Let Mote shorten the grammar, and <a href="https://doi.org/10.1109/SANER.2017.7884623" rel="noopener noreferrer">keep your names readable</a>.</p>
+
+<div class="calc">
+<h3>What would you save?</h3>
+<div class="in">
+<label for="vol">Tokens of Rust your AI tools read and write per month<output id="volo" for="vol"></output><input id="vol" type="range" min="0" max="40" value="20"></label>
+<label for="price">Your price per million tokens, in dollars<input id="price" type="number" inputmode="decimal" min="0" max="1000" step="0.5" value="10"></label>
+</div>
+<p class="big2" id="save" aria-live="polite"></p>
+<p id="savet"></p>
+</div>
+</section>
+
+<section id="choose" data-tone="k">
+<div class="head">
+<h2>Which one for your next program?</h2>
+<p>Mote is young. Here is where it is the better pick today, and where it is not.</p>
+</div>
+<div class="ledger">
+<div>
+<h3>Take Mote</h3>
+<ul>
+<li><b>AI reads or writes the code.</b> 3.1 times fewer tokens on average. Models do not know Mote yet, so give them SPEC.md first</li>
+<li><b>Number loops, sorting, many small objects.</b> Usually faster than Rust in the tests</li>
+<li><b>Small tools for the command line.</b> One file without dependencies, 50 times smaller than normal Rust</li>
+<li><b>You want to start today.</b> One page to read, nothing to configure</li>
+</ul>
+</div>
+<div class="aim">
+<h3>Stay with Rust</h3>
+<ul>
+<li><b>Threads, networking, regular expressions.</b> Mote does not have them yet</li>
+<li><b>Safety must be proven.</b> Using nil crashes a Mote program. Rust rules that out while compiling</li>
+<li><b>Large lists of changing structs, huge integers, interpreter loops.</b> Rust is faster, and often needs less memory with lots of data</li>
+<li><b>Critical systems.</b> Testing found silent memory bugs in the compiler. They are fixed, more are possible, so Mote is not meant for production yet</li>
+<li><b>Free commercial use.</b> Rust costs companies nothing. Mote needs a paid licence there</li>
+</ul>
+</div>
+</div>
+</section>
+
+<section id="docs" data-tone="k">
+<div class="head">
+<h2>Learn it in ten examples</h2>
+<p>Each one opens in the editor with a click. The full description comes with the download as SPEC.md.</p>
+</div>
+<div class="docs">
+<nav aria-label="Docs"><a href="#d-print">Print</a><a href="#d-values">Values</a><a href="#d-functions">Functions</a><a href="#d-loops">Loops</a><a href="#d-sums">Sums and searches</a><a href="#d-lists">Lists</a><a href="#d-text">Text</a><a href="#d-maps">Maps</a><a href="#d-structs">Structs</a><a href="#d-tables">Tables</a></nav>
+<div>
+<article id="d-print"><h3>Print</h3>
+<p>There is no main and no print. An expression on its own line prints itself. Braces put values into text, with an optional format after the colon.</p>
+<pre data-run>"Hello Mote"
+6*7
+x=3.14159
+"x is {x:.2}"</pre></article>
+<article id="d-values"><h3>Values</h3>
+<p>Assign a name and it exists. Numbers are 64 bit integers or floats. <code>/</code> gives a float, <code>//</code> and <code>%</code> round down.</p>
+<pre data-run>a,b=17,5
+a/b
+a//b,a%b
+a**2,a&amp;b,sqrt 2</pre></article>
+<article id="d-functions"><h3>Functions</h3>
+<p>Name, parameters, <code>=</code>. The last line is the result. With one argument you can leave out the brackets. A function can return several values.</p>
+<pre data-run>area(r)=pi*r*r
+split_time(s)=
+ m=s//60
+ m,s%60
+area 2
+split_time 200</pre></article>
+<article id="d-loops"><h3>Loops</h3>
+<p><code>i&lt;5</code> counts from 0 to 4. Conditions go right into the loop, and several loops share one line. <code>while</code>, <code>if</code>, <code>elif</code> and <code>else</code> work as you expect.</p>
+<pre data-run>for i in 10..0 by -4: i
+for i&lt;4,j&lt;i,i%2: "{i} {j}"
+n=27
+steps=0
+while n!=1:
+ n=n%2?3*n+1:n//2
+ steps+=1
+steps</pre></article>
+<article id="d-sums"><h3>Sums and searches</h3>
+<p>The same counting works inside <code>sum</code>, <code>count</code>, <code>max</code>, <code>min</code>, <code>any</code>, <code>all</code>, <code>argmax</code> and <code>sort</code>.</p>
+<pre data-run>sum i in 1..=100: i
+count n in 2..100: all d in 2..=sqrt n: n%d
+words=["pear","fig","banana"]
+sort w in words: len w
+max(w in words: len w)</pre></article>
+<article id="d-lists"><h3>Lists</h3>
+<p>Build them with a rule in square brackets. Two ranges make a matrix. An index outside the list stops the program with a line number.</p>
+<pre data-run>a=[i&lt;6: i*i]
+a+=36
+a[2:4],a[-1],len a
+m=[i&lt;3 j&lt;3: i==j]
+m</pre></article>
+<article id="d-text"><h3>Text</h3>
+<p>Text is a string of bytes that never changes. A single index gives the byte, a range gives text.</p>
+<pre data-run>s="less is more"
+s.upper(),s.find("is"),s[0:4]
+s.split().join("-")
+rev s</pre></article>
+<article id="d-maps"><h3>Maps</h3>
+<p>A key that does not exist reads as zero or empty, so counting and grouping need no preparation. <code>tally</code> counts everything in a list.</p>
+<pre data-run>group={}
+for w in "ant bee ape bat".split(): group[w[0]].push(w)
+for k in sort keys group: "{chr k}: {group[k]}"
+tally [3,1,3]</pre></article>
+<article id="d-structs"><h3>Structs</h3>
+<p>Name the fields, that is all. A function called <code>P_add</code> defines <code>+</code> for the struct <code>P</code>.</p>
+<pre data-run>struct P x y
+P_add(a,b)=P(a.x+b.x,a.y+b.y)
+p=P(1,2)+P(3,4)
+p.x,p.y</pre></article>
+<article id="d-tables"><h3>Tables</h3>
+<p>A new list may read the entries it already has. Many textbook algorithms become one line that way.</p>
+<pre data-run>fib=[i&lt;12: i&lt;2?i:fib[i-1]+fib[i-2]]
+fib</pre></article>
+</div>
+</div>
+</section>
+
+<section id="download" class="neon" data-tone="n">
+<div class="head">
+<h2>Your first program in three steps</h2>
+<p>Mote runs on Linux with an Intel or AMD processor (x86-64), also inside WSL on Windows. It needs Python 3.12 or newer, clang 18 and lld 18.</p>
+</div>
+<ol class="steps">
+<li><h3>Download</h3><p><a class="btn" href="mote-2.0.tar.gz" download>Download Mote, 168 KB</a></p><p>Compiler, guide, language description, 30 example programs, tests and the licence.</p></li>
+<li><h3>Unpack</h3><p>With the tools, on Ubuntu 24.04:</p><pre id="c1">sudo apt install python3 clang lld
+tar xzf mote-2.0.tar.gz
+cd mote-2.0</pre><p><button class="lnk" data-copy="c1">Copy</button></p></li>
+<li><h3>Run</h3><p>This prints 285, the sum of the first squares:</p><pre id="c2">./mote -e 'sum x&lt;10: x*x'</pre><p><button class="lnk" data-copy="c2">Copy</button></p></li>
+</ol>
+<div class="terms" id="licence">
+<h3>Free for private use, paid for business</h3>
+<div>
+<p><b>Free:</b> private projects, learning, schools, universities, charities and public authorities.</p>
+<p><b>Paid licence needed:</b> companies of any size and self-employed people who use Mote for their work. This includes programs compiled with Mote, because they contain parts of its runtime. The code you write stays yours.</p>
+<p>Mote is published under the PolyForm Noncommercial License 1.0.0. The source is public, but this is not an open source licence. <a href="licence.txt">Read the licence</a> or <a href="https://github.com/program3939/mote/blob/main/COMMERCIAL.md" rel="noopener noreferrer">ask for a commercial one</a>.</p>
+</div>
+</div>
+<div class="check"><p><b>Check the file before you run it.</b> Its SHA-256 must be the same as this:</p><p class="sha">b6710e5d5827c73f87aab19e1ac317214d83a0a9f4bc80ae808b5bc0d2ec37e3</p></div>
+</section>
+</main>
+
+<footer data-tone="k">
+<p class="logo">mote</p>
+<p>This page weighs 24.2 KB in a single request. The editor loads 18.5 KB more when you reach it.</p>
+<p>Copyright 2026 program3939. <a href="licence.txt">PolyForm Noncommercial License 1.0.0</a>.</p>
+<p><a href="https://github.com/program3939/mote" rel="noopener noreferrer">Source code on GitHub</a></p>
+<p>No cookies, no tracking, no other servers. What you type stays in your browser.</p>
+</footer>
+<script type="module">var e={pairs:[{name:`Matrix product`,code:`g(n,s)=[i<n j<n: s/n/n*(i-j)*(i+j)]
+calc(n)=
+ n=n//2*2
+ a=g(n,1.)
+ b=g(n,2.)
+ c=[i<n j<n: sum k<n: a[i,k]*b[k,j]]
+ c[n//2,n//2]
+if abs(calc 101+18.67)>.1: exit 1
+calc arg`,rust:541,mote:89,repo:`kostya/benchmarks`,note:`Multiplies two large matrices.`},{name:`DNA records`,code:`n=a=b=0
+s=k=j=0
+for l in lines:
+ if s==0:
+  if l[0]!='@': exit 1
+  n+=1
+  s=1
+  k=j=0
+ elif s==1:
+  if l[0]=='+': s=2
+  else:
+   k+=1
+   a+=len l
+ else:
+  b+=len l
+  j+=1
+  if j==k: s=0
+"{n} {a} {b}"`,rust:380,mote:113,repo:`lh3/biofast`,note:`Counts records and letters in a FASTQ file.`},{name:`Edit distance`,code:`lev(a,b)=
+ d=[i<=len a,j<=len b: i*j?min(d[i-1,j]+1,d[i,j-1]+1,d[i-1,j-1]+(a[i-1]!=b[j-1])):i+j]
+ d[-1,-1]
+r=[i,a in args,j,b in args,i!=j: lev(a,b)]
+"times: {len r}"
+"min_distance: {min r}"`,rust:682,mote:96,repo:`bddicken/languages`,note:`Finds the two most similar words.`},{name:`N queens`,code:`solve(n)=
+ a=[-1]*n
+ l,c,r=[0]*n,[0]*n,[0]*n
+ m=k=0
+ f=(1<<n)-1
+ while 1:
+  y=(l[k]|c[k]|r[k])&f
+  if (y^f)>>a[k]+1:
+   i=a[k]+1
+   while i<n and y&1<<i: i+=1
+   if k<n-1:
+    z=1<<i
+    a[k]=i
+    k+=1
+    l[k]=(l[k-1]|z)<<1
+    c[k]=c[k-1]|z
+    r[k]=(r[k-1]|z)>>1
+    continue
+   m+=1
+  else: a[k]=-1
+  if k==0: return m
+  k-=1
+solve arg`,rust:387,mote:187,repo:`attractivechaos/plb2`,note:`Places queens so that none attacks another.`},{name:`Base64`,code:`A="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+D=[c<256: A.find(chr c)]
+enc(s)=
+ n=len s
+ r=u8[(n+2)//3*4]
+ for i<n//3:
+  x=s[3*i]<<16|s[3*i+1]<<8|s[3*i+2]
+  r[4*i]=A[x>>18]
+  r[4*i+1]=A[x>>12&63]
+  r[4*i+2]=A[x>>6&63]
+  r[4*i+3]=A[x&63]
+ k=n//3
+ if n%3:
+  x=s[3*k]<<16|(n%3==2?s[3*k+1]<<8:0)
+  r[4*k]=A[x>>18]
+  r[4*k+1]=A[x>>12&63]
+  r[4*k+2]=n%3==2?A[x>>6&63]:'='
+  r[4*k+3]='='
+ r
+dec(s)=
+ n=len s
+ e=(s[n-1]=='=')+(s[n-2]=='=')
+ r=u8[n//4*3-e]
+ b=0
+ for i<(n-e)//4:
+  x=D[s[4*i]]<<18|D[s[4*i+1]]<<12|D[s[4*i+2]]<<6|D[s[4*i+3]]
+  b|=x
+  r[3*i]=x>>16
+  r[3*i+1]=x>>8&255
+  r[3*i+2]=x&255
+ if e:
+  k=n//4-1
+  x=D[s[4*k]]<<18|D[s[4*k+1]]<<12|(e==1?D[s[4*k+2]]<<6:0)
+  b|=x
+  r[3*k]=x>>16
+  if e==1: r[3*k+1]=x>>8&255
+ if b<0: exit 1
+ r
+t(s,d)=
+ a=[c in s: c]
+ e=enc a
+ if [c in e: chr c].join("")!=d or [c in dec e: chr c].join("")!=s: exit 1
+t("hello","aGVsbG8=")
+t("world","d29ybGQ=")
+s=u8[131072]
+for i<len s: s[i]='a'
+o=enc s
+z=dec o
+f(a)=[c in a[:4]: chr c].join("")
+u=time
+n=sum i<8192: len enc s
+"encode {f s}... to {f o}...: {n}, {time-u}"
+u=time
+n=sum i<8192: len dec o
+"decode {f o}... to {f z}...: {n}, {time-u}"`,rust:410,mote:633,repo:`kostya/benchmarks`,note:`The one program where Rust is shorter: it calls a finished library, Mote contains the whole algorithm.`}],examples:[{key:`tour`,name:`First look`,code:`# Every expression on its own line prints itself.
+sum x<10: x*x
+[x<12: 2**x]
+count n in 2..1000: all d in 2..=sqrt n: n%d
+
+words="the cat the hat the end".split()
+seen=tally words
+for w in sort keys seen: "{w:5} {seen[w]}"`,args:[]},{key:`yourturn`,name:`Your turn`,code:`# Your turn: add up only the even numbers.
+# Put  ,x%2==0  right after  x<100
+sum x<100: x`,args:[]},{key:`report`,name:`Report`,code:`struct R name dept pay
+rows=[R("Ada","tools",72.5),R("Ben","games",48.),R("Cho","tools",66.),R("Dee","games",59.5)]
+by={}
+for r in rows: by[r.dept].push(r)
+for d in sort keys by:
+ q=by[d]
+ top=sort r in q: -r.pay
+ "{d:8}{len q:3}{sum(r in q: r.pay)/len q:8.2}  {top[0].name}"
+"total {sum(r in rows: r.pay):.1}"`,args:[]},{key:`editdistance`,name:`Edit distance`,code:`lev(a,b)=
+ d=[i<=len a,j<=len b: i*j?min(d[i-1,j]+1,d[i,j-1]+1,d[i-1,j-1]+(a[i-1]!=b[j-1])):i+j]
+ d[-1,-1]
+r=[i,a in args,j,b in args,i!=j: lev(a,b)]
+"times: {len r}"
+"min_distance: {min r}"`,args:[`kitten`,`sitting`,`mitten`]},{key:`fibonacci`,name:`Fibonacci`,code:`f(n)=n<=1?n:f(n-1)+f(n-2)
+sum i<arg: f i`,args:[`20`]},{key:`matrix`,name:`Matrix`,code:`n=arg
+a=[i<n j<n: 1/n/n*(i-j)*(i+j)]
+c=[i<n j<n: sum k: a[i,k]*a[k,j]]
+c[n//2,n//2]`,args:[`60`]},{key:`paths`,name:`Shortest path`,code:`struct E d v
+less(a,b)=a.d<b.d or a.d==b.d and a.v<b.v
+up(h,x)=
+ h.push(x)
+ i=len h-1
+ while i>0 and less(h[i],h[(i-1)//2]):
+  swap(h,i,(i-1)//2)
+  i=(i-1)//2
+down(h)=
+ r=h[0]
+ x=pop h
+ if len h:
+  h[0]=x
+  i=0
+  while 1:
+   c=2*i+1
+   if c>=len h: break
+   if c+1<len h and less(h[c+1],h[c]): c+=1
+   if not less(h[c],h[i]): break
+   swap(h,i,c)
+   i=c
+ r
+n=2000
+g=[i<n: []]
+x=7
+for i<n*5:
+ x=(x*1103515245+12345)%2147483648
+ a=x%n
+ x=(x*1103515245+12345)%2147483648
+ b=x%n
+ g[a].push(E(1+x//n%100,b))
+dist=[inf]*n
+dist[0]=0.
+h=[]
+up(h,E(0,0))
+while len h:
+ e=down h
+ if e.d>dist[e.v]: continue
+ for q in g[e.v]:
+  if e.d+q.d<dist[q.v]:
+   dist[q.v]=e.d+q.d
+   up(h,E(e.d+q.d,q.v))
+count(i<n: dist[i]<inf),sum(i<n,dist[i]<inf: dist[i]),max(i<n,dist[i]<inf: dist[i])`,args:[]},{key:`treap`,name:`Search tree`,code:`struct N x y l r
+s=1
+new(x)=
+ global s
+ s=s*48271%2147483647
+ N(x,s,nil,nil)
+merge(a,b)=
+ if not a: return b
+ if not b: return a
+ if a.y<b.y:
+  a.r=merge(a.r,b)
+  return a
+ b.l=merge(a,b.l)
+ b
+cut(o,v)=
+ if not o: return nil,nil
+ if o.x<v:
+  a,b=cut(o.r,v)
+  o.r=a
+  return o,b
+ a,b=cut(o.l,v)
+ o.l=b
+ a,o
+split(o,v)=
+ a,q=cut(o,v)
+ b,c=cut(q,v+1)
+ a,b,c
+t=nil
+c=5
+n=0
+for i in 1..10000:
+ c=(c*57+43)%10007
+ a,b,d=split(t,c)
+ if i%3==0:
+  if not b: b=new c
+ elif i%3==1: b=nil
+ elif b: n+=1
+ t=merge(merge(a,b),d)
+n`,args:[]}],tasks:[{key:`nqueen`,name:`N queens`,round:1,tokens:[387,187],ms:[123.971825,162.357459],rss:[1932,0],size:[308520,5928]},{key:`matmul`,name:`Matrix product 1500`,round:1,tokens:[291,48],ms:[1106.689233,1259.579483],rss:[54840,35088],size:[328640,11680]},{key:`sudoku`,name:`Sudoku solver`,round:1,tokens:[2297,1338],ms:[3690.810944,3570.371718],rss:[1980,0],size:[316944,12912]},{key:`bedcov`,name:`Interval coverage`,round:1,tokens:[1551,571],ms:[1335.43606,1858.768583],rss:[80036,113952],size:[314320,12232]},{key:`matmulk`,name:`Matrix product 1000`,round:1,tokens:[541,89],ms:[705.19591,344.983053],rss:[33348,23424],size:[333712,13728]},{key:`primes`,name:`Primes with a trie`,round:1,tokens:[1026,360],ms:[151.655971,22599.477908],rss:[79560,164592],size:[335104,16712]},{key:`base64`,name:`Base64`,round:1,tokens:[410,633],ms:[1141.148334,2012.121955],rss:[2616,524],size:[355e3,17912]},{key:`bf`,name:`Brainfuck`,round:1,tokens:[994,393],ms:[1490.571145,4758.334053],rss:[2136,0],size:[322960,9656]},{key:`jsonavg`,name:`JSON, 115 MB`,round:1,tokens:[443,154],ms:[851.886293,2156.137612],rss:[974608,662940],size:[372480,23784]},{key:`related`,name:`Related posts`,round:1,tokens:[826,289],ms:[28.174484,69.844947],rss:[5052,15128],size:[424080,33848]},{key:`hello`,name:`Hello world`,round:2,tokens:[12,5],ms:[1.259827,.358094],rss:[1964,0],size:[303360,744]},{key:`levenshtein`,name:`Edit distance`,round:2,tokens:[682,96],ms:[1247.784991,63.515398],rss:[2112,132],size:[312928,9744]},{key:`treap`,name:`Treap`,round:2,tokens:[882,240],ms:[292.384813,324.343654],rss:[2128,1300],size:[388128,5568]},{key:`fibonacci`,name:`Fibonacci sum`,round:2,tokens:[208,24],ms:[512.83077,451.568241],rss:[1972,0],size:[311648,2296]},{key:`loops`,name:`Nested loops`,round:2,tokens:[360,48],ms:[2122.092614,2121.450449],rss:[2136,0],size:[321440,3104]},{key:`munchausen`,name:`Munchausen`,round:2,tokens:[202,67],ms:[2680.157079,3219.418079],rss:[2044,0],size:[445376,1816]},{key:`leibniz`,name:`Pi by Leibniz`,round:2,tokens:[172,41],ms:[1065.144145,707.870133],rss:[2084,0],size:[336544,4384]},{key:`fib47`,name:`Fibonacci 47`,round:2,tokens:[51,25],ms:[8351.395772,9378.723931],rss:[1984,0],size:[304288,1176]},{key:`tree_arena`,name:`Trees in a list`,round:3,tokens:[485,180],ms:[562,694.8],rss:[28216,65548],own:13072},{key:`bf_rec`,name:`Brainfuck, recursive`,round:3,tokens:[854,400],ms:[1908,1917],rss:[3624,2688],own:13728},{key:`neural`,name:`Neural network`,round:3,tokens:[1780,590],ms:[1264,1727],rss:[3924,0],own:21e3},{key:`astar`,name:`A* search`,round:3,tokens:[1153,445],ms:[1403,1540.7],rss:[84132,141212],own:15488},{key:`template`,name:`Fill templates *`,round:3,tokens:[946,382],ms:[4639,752],rss:[40328,427384],own:22472},{key:`mazebfs`,name:`Maze search`,round:3,tokens:[2042,645],ms:[1263,2656.8999999999996],rss:[184040,0xf4f3c],own:22832},{key:`huffdec`,name:`Huffman decoding`,round:3,tokens:[1932,603],ms:[1090,931],rss:[8812,415496],own:24080},{key:`crc32`,name:`CRC32`,round:3,tokens:[482,128],ms:[334,1266.6],rss:[4628,1160],own:5392},{key:`jsongen`,name:`JSON writing`,round:3,tokens:[536,263],ms:[435,371.2],rss:[13520,134984],own:31848},{key:`tree_obj`,name:`Trees of objects`,round:3,tokens:[376,136],ms:[3605,1482.2],rss:[69096,1181704],own:11496},{key:`matmul16`,name:`Matrix, 16 threads *`,round:3,tokens:[742,105],ms:[1630,247.79999999999998],rss:[30208,18964],own:14688},{key:`sortself`,name:`Sorting`,round:3,tokens:[372,75],ms:[470,169.1],rss:[8132,6156],own:15896},{key:`lzwdec`,name:`LZW decoding`,round:3,tokens:[1211,338],ms:[587,2283.4],rss:[9152,6072276],own:25056},{key:`calcast`,name:`Calculator parser`,round:3,tokens:[2101,882],ms:[852,368.09999999999997],rss:[18856,10800],own:23096},{key:`bwtenc`,name:`Burrows-Wheeler`,round:3,tokens:[1002,351],ms:[539,1797.4],rss:[7512,20384],own:21008},{key:`calcint`,name:`Calculator`,round:3,tokens:[2742,1038],ms:[1101,821.9],rss:[51940,22368],own:29288},{key:`fqcnt`,name:`Count DNA records`,round:3,tokens:[380,113],ms:[471.231697,150.596576],rss:[2280,0],own:6768}],sums:{tokens:{mean:3.1449269134952225,big:`3.1× fewer`,text:`Mote needs fewer tokens in 34 of 35 programs.`,note:`Base64 is the exception. Rust calls a finished library there, while Mote spells out the whole algorithm.`},ms:{big:`0.97×`,text:`About level on average. Mote is faster in 15 of 35 programs, Rust in 18, and 2 are even.`,note:`The two programs with a star are not a fair match: Mote has no regular expressions, and Rust used 16 threads on 4 cores. Improvements made after these runs are not counted here.`},rss:{big:`23 of 35`,text:`Mote uses less memory in 23 of 35 programs, mostly the small ones.`,note:`With large amounts of data it often needs more. LZW decoding took 6 GB instead of 9 MB; after a fix it takes 119 MB.`},size:{big:`50× smaller`,text:`Mote programs are smaller in all 18 programs where sizes can be compared.`,note:`Compared with normal Rust. Rust without its standard library comes close: there Mote is only 1.7× smaller, measured on six programs.`}}};const t=e=>document.querySelector(e),n=e=>[...document.querySelectorAll(e)],r=matchMedia(`(prefers-reduced-motion:reduce)`).matches,i=(e,t=0)=>e.toLocaleString(`en-US`,{minimumFractionDigits:t,maximumFractionDigits:t}),a=(e,t=0,n=1)=>Math.min(n,Math.max(t,e)),o=e=>e*e*(3-2*e),s=(e,t,...n)=>{let r=Object.assign(document.createElement(e),t);return r.append(...n),r},c=(e,t)=>n(e+` button`).forEach(e=>{e.ariaPressed=e.value===t}),l=/(#.*)|("(?:\\.|[^"\\])*")|\b(for|while|if|elif|else|in|and|or|not|return|break|continue|struct|use|nil|global|sum|prod|max|min|count|any|all|argmax|argmin|sort|by)\b|(\b\d[\d_.]*\b)/g;function u(e){let t=document.createDocumentFragment(),n=0;for(let r of e.matchAll(l))t.append(e.slice(n,r.index),s(`i`,{className:r[1]?`t-c`:r[2]||r[4]?`t-n`:`t-k`,textContent:r[0]})),n=r.index+r[0].length;return t.append(e.slice(n)),t}const d=(()=>{let e=t(`#field`),n=function(e){let t=e.getContext(`webgl`,{alpha:!1,antialias:!1,powerPreference:`low-power`});if(!t)return null;let n=(e,n)=>{let r=t.createShader(e);return t.shaderSource(r,n),t.compileShader(r),r},r=t.createProgram();t.attachShader(r,n(t.VERTEX_SHADER,`attribute vec3 p;uniform vec4 u;varying float h;void main(){h=p.z;float a=7.*u.w*u.w/(.35+length(p.xy)),s=sin(a),c=cos(a);vec2 q=mat2(c,s,-s,c)*p.xy*(1.-u.w);gl_Position=vec4(q.x/u.x,q.y,0,1);gl_PointSize=u.y*(1.+h*.6)*mix(1.,u.z,u.w);}`)),t.attachShader(r,n(t.FRAGMENT_SHADER,`precision mediump float;varying float h;void main(){vec2 c=gl_PointCoord-.5;if(dot(c,c)>.25)discard;gl_FragColor=vec4(mix(vec3(.224,1.,.078),vec3(1),h*h),1);}`)),t.linkProgram(r),t.useProgram(r),t.bindBuffer(t.ARRAY_BUFFER,t.createBuffer());let i=t.getAttribLocation(r,`p`);t.enableVertexAttribArray(i),t.vertexAttribPointer(i,3,t.FLOAT,!1,0,0);let a=t.getUniformLocation(r,`u`);return t.clearColor(0,0,0,1),{aspect:1,size(){let n=Math.min(devicePixelRatio,2),r=e.clientWidth,i=e.clientHeight;e.width=r*n,e.height=i*n,t.viewport(0,0,e.width,e.height),this.aspect=r/i,this.d=n},draw(e,n,r=0){t.bufferData(t.ARRAY_BUFFER,e,t.STREAM_DRAW),t.uniform4f(a,this.aspect,1.7*this.d,5,r),t.clear(t.COLOR_BUFFER_BIT),t.drawArrays(t.POINTS,0,n)}}}(e);if(!n)return{gather(){}};let i=innerWidth<900?22e3:6e4,a=0,o=9,c=9,l=0,u=0,d=0,f=!0,p=0,m=0,h=0,g=0,_=!1,v=new Float32Array(i*3),y=new Float32Array(i*2),b,x=e=>{let t=e-Math.floor(e);return t<.5?t*(.5-t)*16:(t-.5)*(t-1)*16};function S(e){for(let t=0,n=0,r=0;t<i;t++,n+=3,r+=2){let i=v[n],s=v[n+1],u=e*(.6+(t&15)*.05),d=i-o,f=s-c,p=d*d+f*f,m=y[r]+(b[r]-i)*u+x(s*.9+a)*1e-4,h=y[r+1]+(b[r+1]-s)*u+x(i*.7-a)*1e-4;if(p<.12){let e=l*(.12-p)/(p+.012);m+=(d-f*.8)*e,h+=(f+d*.8)*e}y[r]=m*=.92,y[r+1]=h*=.92,v[n]=i+m,v[n+1]=s+h,v[n+2]=Math.min(1,Math.sqrt(m*m+h*h)*42)}}function C(){n.size();let e=n.aspect,t=innerWidth<900;b=function(e,t,n,r,i,a,o){let c=1100,l=s(`canvas`,{width:c,height:420}).getContext(`2d`,{willReadFrequently:!0});l.font=`400px Mote`,l.font=`${400*(c/l.measureText(e).width)*.98}px Mote`,l.fillText(e,6,400);let u=l.getImageData(0,0,c,420).data,d=[];for(let e=3,t=0;e<u.length;e+=4,t++)u[e]>128&&d.push(t);let f=new Float32Array(r*2),p=t/c;for(let e=0;e<r;e++){if(!d.length||e%a==0){f[e*2]=(Math.random()*2-1)*i*1.05,f[e*2+1]=1.05-Math.random()*o;continue}let t=d[Math.random()*d.length|0];f[e*2]=(t%c+Math.random()-c/2)*p,f[e*2+1]=n-((t/c|0)+Math.random()-252)*p}return f}(`mote`,t?e*1.8:Math.min(e*1.8,3.1),t?.6:.3,i,e,14,t?.95:1.2),E()}let w=()=>{for(let e=0;e<400;e++)S(.03);n.draw(v,i)};function T(e){if(!f){_=!1;return}d+=Math.min(50,e-u),u=e;let t=0,r=performance.now();for(;d>=16.6&&t++<3;)a+=.006,S(.02),l+=(.0035-l)*.05,d-=16.6;if(t){let e=(performance.now()-r)/t;g++>40&&(h+=(e-h)*(h?.05:1)),g%40==0&&g>200&&h>6&&i>8e3&&(i=i*.6|0,h=0,C()),n.draw(v,i,p)}e-m>14e3?_=!1:requestAnimationFrame(T)}function E(){m=performance.now(),!_&&f&&!r&&b&&(_=!0,u=performance.now(),d=0,requestAnimationFrame(T))}document.fonts.load(`40px Mote`).then(()=>{for(let e=0;e<i;e++){let t=Math.random()*6.283,n=Math.random()*.03;v[e*3]=Math.cos(t)*n,v[e*3+1]=.3+Math.sin(t)*n}C(),r&&w()}),addEventListener(`resize`,()=>{b&&(C(),r&&w())});let D=t(`.stage`);return D.addEventListener(`pointermove`,t=>{let r=e.getBoundingClientRect();o=((t.clientX-r.left)/r.width*2-1)*n.aspect,c=1-(t.clientY-r.top)/r.height*2,E()}),D.addEventListener(`pointerleave`,()=>{o=c=9}),D.addEventListener(`pointerdown`,()=>{l=.05,E()}),new IntersectionObserver(e=>{f=e.at(-1).isIntersecting,E()}).observe(e),document.addEventListener(`visibilitychange`,()=>{f=!document.hidden&&scrollY<D.parentNode.offsetHeight,E()}),{gather(e){e!==p&&(p=e,E())}}})(),f=n(`section,footer`),p=t(`header`),m=t(`#flood`),h=t(`.intro`),g=t(`.hero`);function _(){let e=`h`;if(!r){let t=a(scrollY/(g.offsetHeight-innerHeight)),n=o(a(t/.42)),r=a((t-.36)/.4),i=Math.hypot(innerWidth,innerHeight)/2;d.gather(n),h.style.opacity=a(1-t/.2),h.style.visibility=t>.2?`hidden`:``,h.style.transform=`translateY(${-t*160}px)`,m.style.clipPath=`circle(${r?4+r*r*r*(i+20):0}px at 50% 50%)`,r>.93&&(e=`n`)}for(let t of f.slice(1))t.getBoundingClientRect().top<=40&&(e=t.dataset.tone);p.dataset.tone=e}let v=!1;addEventListener(`scroll`,()=>{v||(v=!0,requestAnimationFrame(()=>{v=!1,_()}))},{passive:!0}),addEventListener(`resize`,_),_();{let n=t(`#tokens`),l=n.getContext(`2d`),d=e.pairs[2],f,p=!1;function m(e){let t=Math.min(devicePixelRatio,2),r=n.clientWidth,i=n.clientHeight,{mote:s,rust:c}=d,u=Math.max(s,c);(n.width!==(r*t|0)||n.height!==(i*t|0))&&(n.width=r*t,n.height=i*t);let f=Math.min(56,Math.floor(Math.sqrt(r*i/u)));for(;Math.ceil(u/Math.floor(r/f))*f>i;)f--;let p=Math.floor(r/f);l.setTransform(t,0,0,t,0,0),l.clearRect(0,0,r,i),l.fillStyle=`#000`;for(let t=0;t<u;t++){let n=t<s?0:o(a(e*2.2-(u-t)/(u-s)*1.2)),r=(f-Math.max(1.5,f*.1))*(1-n*.8),i=t%p*f+f/2,c=Math.floor(t/p)*f+f/2;l.fillRect(i-r/2,c-r/2,r,r)}}function h(){if(cancelAnimationFrame(f),r)return m(1);let e=performance.now(),t=n=>{let r=a((n-e)/1300);m(r),r<1&&(f=requestAnimationFrame(t))};f=requestAnimationFrame(t)}function g(e){d=e,c(`#ttabs`,e.name);let r=e.mote>e.rust;t(`#tcount`).replaceChildren(...[`Rust ${e.rust}`,`Mote ${e.mote}`,r?`Rust wins`:`${i(e.rust/e.mote,1)}× fewer`].map(e=>s(`span`,{textContent:e}))),n.ariaLabel=`Rust needs ${e.rust} tokens, Mote ${e.mote}`,t(`#cm`).replaceChildren(u(e.code)),t(`#tfrom`).replaceChildren(`${e.note} Rust original: `,s(`a`,{href:`https://github.com/${e.repo}`,rel:`noopener noreferrer`,textContent:e.repo}),`.`),p&&h()}t(`#ttabs`).append(...e.pairs.map(e=>s(`button`,{value:e.name,textContent:e.name,onclick:()=>g(e)}))),g(d),new IntersectionObserver((e,t)=>{e.at(-1).isIntersecting&&(p=!0,h(),t.disconnect())},{threshold:.4}).observe(n),m(0),addEventListener(`resize`,()=>m(+!!p))}const y=(()=>{let n=t(`#src`),r=t(`#ed pre`),a=t(`#out`),o=t(`#stat`),l=t(`#done`),d=globalThis.trustedTypes?.createPolicy(`mote`,{createScriptURL:()=>`worker.js`}),f=d?d.createScriptURL(``):`worker.js`,p,m=!1,h=!1,g=0,_,v,y=null,b=[],x=``,S=0;function C(){p=new Worker(f),m=h=!1,p.onmessage=w,p.onerror=()=>{o.textContent=`The editor could not be loaded.`}}function w({data:e}){if(e.ready)return m=!0,T();clearTimeout(_),h=!1,e.id===g&&(S=e.line??0,E(),a.textContent=e.out+(e.error?(e.out&&!e.out.endsWith(`
+`)?`
+`:``)+e.error[0].toUpperCase()+e.error.slice(1):``),o.textContent=e.syntax?`Not run yet.`:e.ms===void 0?``:`Ran in ${i(e.ms,1)} ms in the browser edition.${b.length?` Argument: ${b.join(` `)}`:``}`,l.hidden=x!==`yourturn`||e.out.trim()!==`2450`),T()}function T(){y&&m&&!h&&(p.postMessage(y),y=null,h=!0,_=setTimeout(()=>{p.terminate(),C(),a.textContent=`Stopped after 6 seconds. Is this loop endless?`,o.textContent=``,T()},6e3))}let E=()=>[...r.children].forEach((e,t)=>e.classList.toggle(`bad`,t+1===S));function D(){r.replaceChildren(...n.value.split(`
+`).map(e=>s(`span`,{},u(e))))}function O(){p||C(),y={id:++g,src:n.value,args:b},T()}function k(e,r=``,i=[]){x=r,b=i,l.hidden=!0,S=0,c(`#ptabs`,r),n.value=e,n.setSelectionRange(0,0),t(`#ed`).scrollTop=0,D(),a.textContent=``,o.textContent=`Running.`,O()}return n.addEventListener(`input`,()=>{n.value.length>2e4&&(n.value=n.value.slice(0,2e4)),S=0,D(),clearTimeout(v),v=setTimeout(O,90)}),n.addEventListener(`keydown`,e=>{if(e.key===`Enter`&&!e.ctrlKey){let t=n.value.slice(0,n.selectionStart).split(`
+`).at(-1);e.preventDefault(),document.execCommand(`insertText`,!1,`
+`+t.match(/^ */)[0]+(/[:=]\s*$/.test(t)?` `:``))}}),t(`#ptabs`).append(...e.examples.map(e=>s(`button`,{value:e.key,textContent:e.name,onclick:()=>k(e.code,e.key,e.args)}))),new IntersectionObserver((t,n)=>{t.at(-1).isIntersecting&&(n.disconnect(),!x&&!g&&k(e.examples[0].code,e.examples[0].key,[]))},{rootMargin:`300px`}).observe(t(`.lab`)),{open:k}})();{let n=t(`#field35`),o=e.tasks,l=e=>e<307?`< 0.3 MB`:`${i(e/1024,+(e<10240))} MB`,u=e=>`${i(e/1024,+(e<10240))} KB`,d=e=>`${i(e,+(e<10))} ms`,f={Tokens:{get:e=>e.tokens,show:e=>i(e),...e.sums.tokens},Speed:{get:e=>e.ms,show:d,...e.sums.ms},Memory:{get:e=>e.rss,show:l,low:307,...e.sums.rss},"Program size":{get:e=>e.size,show:u,...e.sums.size}},p=(e,t)=>{let[n,r]=e.get(t);return Math.max(n,e.low??0)/Math.max(r,e.low??0)},m=e=>e>=9.95?i(e):e>=1?i(e,1):e<.1?i(e,3):i(e,2);function h(e){let i=f[e],l=o.filter(i.get).sort((e,t)=>p(i,t)-p(i,e)),u=e===`Program size`?1:1/12,d=e===`Program size`?500:24,h=e=>Math.log(a(e,u,d)/u)/Math.log(d/u)*100;c(`#mtabs`,e),t(`#mbig`).textContent=i.big,t(`#mtext`).textContent=i.text,t(`#mnote`).textContent=i.note,n.ariaLabel=`${e}: ${i.text}`;let g=h(1);n.replaceChildren(s(`div`,{className:`axis`},s(`span`,{textContent:e===`Program size`?``:`Rust better`}),s(`span`,{textContent:`Mote better`})),...l.map(e=>{let t=p(i,e),n=h(t),a=s(`i`,{className:t>=1?`m`:`u`}),o=s(`em`,{textContent:m(t)+`×`}),c=s(`div`,{className:`b`},a,o);c.style.setProperty(`--one`,g+`%`),a.style.left=Math.min(n,g)+`%`,a.style.width=Math.abs(n-g)+`%`,t>=1&&n<86?o.style.left=`calc(${n}% + 8px)`:t>=1?(o.style.right=`calc(${100-n}% + 8px)`,o.style.color=`#000`):o.style.left=`calc(${g}% + 8px)`,r||a.animate([{transform:`scaleX(0)`},{transform:`none`}],{duration:500,easing:`cubic-bezier(.2,.7,.2,1)`});let[l,u]=i.get(e);return s(`div`,{className:`r`,title:`${e.name}: Rust ${i.show(l)}, Mote ${i.show(u)}`},s(`span`,{textContent:e.name}),c)}))}t(`#mtabs`).append(...Object.keys(f).map(e=>s(`button`,{value:e,textContent:e,onclick:()=>h(e)}))),h(`Tokens`);let g=(e,t)=>s(`tr`,{},...t.map((t,n)=>n?s(e,{textContent:t}):s(`th`,{textContent:t,scope:e===`th`?`col`:`row`})));t(`#tab`).append(s(`thead`,{},g(`th`,[`Program`,`Round`,`Tokens Rust`,`Mote`,`Time Rust`,`Mote`,`Memory Rust`,`Mote`,`Size Rust`,`Mote`])),s(`tbody`,{},...o.map(e=>g(`td`,[e.name,e.round,...e.tokens.map(e=>i(e)),...e.ms.map(d),...e.rss.map(l),...e.size?e.size.map(u):[``,u(e.own)]]))))}{let n=t(`#vol`),r=t(`#price`),o=e.sums.tokens.mean,s=e=>e.toLocaleString(`en-US`,{style:`currency`,currency:`USD`,maximumFractionDigits:e<100?2:0}),c=()=>{let e=1e6*10**(n.value/10),c=Number(e.toPrecision(2)),l=a(Number(r.value)||0,0,1e3),u=c/1e6*l,d=c>=1e9?`${i(c/1e9,c%1e9?1:0)} billion`:`${i(c/1e6,c%1e6?1:0)} million`;t(`#volo`).textContent=d,n.ariaValueText=d,t(`#save`).textContent=`${s(u-u/o)} a month`,t(`#savet`).textContent=`Rust ${s(u)}, Mote ${s(u/o)}. This assumes your code shrinks like the average of the 35 programs, and that code is all you pay for. A commercial licence for Mote is not included.`};n.oninput=r.oninput=c,c()}n(`#menu a`).forEach(e=>{e.onclick=()=>t(`#menu`).hidePopover()}),n(`[data-run]`).forEach(e=>{let n=e.textContent,r=s(`div`,{className:`try`});e.replaceChildren(u(n)),e.replaceWith(r),r.append(e,s(`button`,{textContent:`Open in the editor`,onclick(){y.open(n,`docs`),t(`#try`).scrollIntoView()}}))}),n(`[data-copy]`).forEach(e=>{e.onclick=async()=>{let n=t(`#`+e.dataset.copy);try{await navigator.clipboard.writeText(n.textContent),e.textContent=`Copied`}catch{getSelection().selectAllChildren(n),e.textContent=`Selected, press Ctrl+C`}}});</script>
+</body>
+</html>
