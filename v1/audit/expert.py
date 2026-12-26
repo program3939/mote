@@ -1,4 +1,4 @@
-"""Question 2: the best Rust I can write per task (algorithm and low level free, same output) against the frozen Mote compiler.
+"""Question 2: the best hand written Rust per task (algorithm and low level free, same output) against the frozen Mote compiler.
 Huge pages: Mote requests them itself; Rust gets them through glibc's tunable, so that memory setup is equal."""
 import sys, os, json, math, subprocess
 from concurrent.futures import ThreadPoolExecutor

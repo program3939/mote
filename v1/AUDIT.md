@@ -7,7 +7,7 @@ Der Compiler wurde vor der Prüfung eingefroren und nicht verändert. Alle Skrip
 | Ursprüngliche Aussage | Nach der Prüfung |
 |---|---|
 | 4× weniger Tokens | Hält gegen idiomatisches Rust, typische Aufgabe aber eher **3×**. Dazu einmalig rund 750 Tokens Sprachbeschreibung. |
-| 4,2× schneller | Hält nur für meine eigenen Aufgaben gegen normal geschriebenes Rust. Auf fremden Aufgaben **1,1×**, gegen bestmögliches Rust **1,04×**. |
+| 4,2× schneller | Hält nur für die eigenen Aufgaben gegen normal geschriebenes Rust. Auf fremden Aufgaben **1,1×**, gegen bestmögliches Rust **1,04×**. |
 | 129× kleinere Programme | **Nicht haltbar.** Gegen Rust ohne Standardbibliothek 0,9× bis 1,25×, bei größeren Programmen wird Mote größer. |
 | 18× weniger Arbeitsspeicher | **Nicht haltbar.** Ohne Standardbibliothek im Median 1,14×. |
 | Identische Funktion | Nur bei gültigen Eingaben. Gleitkommasummen können in der letzten Stelle abweichen. |
@@ -18,7 +18,7 @@ LTO, `codegen-units=1`, `panic=abort`, `strip` und `target-cpu=native` waren akt
 
 ## 2. Sind Algorithmen und Verhalten vergleichbar?
 
-**Algorithmen: teilweise nicht.** Mote ersetzt unter der Haube Verfahren, bei denen mein Rust-Code das naheliegende nutzte: Auswahl statt Sortieren (`median`), Bits statt Bytes (`sieve`), Lesen im Strom statt am Stück (`ints`), schnellere Hashfunktion (`words`), gemerkte Zwischenergebnisse (`fib`).
+**Algorithmen: teilweise nicht.** Mote ersetzt unter der Haube Verfahren, bei denen der eigene Rust-Code das naheliegende nutzte: Auswahl statt Sortieren (`median`), Bits statt Bytes (`sieve`), Lesen im Strom statt am Stück (`ints`), schnellere Hashfunktion (`words`), gemerkte Zwischenergebnisse (`fib`).
 
 Darf Rust pro Aufgabe Algorithmus und Details frei wählen (`audit/expert.py`), bleibt im Mittel 1,04×. Mote gewinnt 9 von 15. Rust ist dann beim Sieb 6,5×, bei der Editierdistanz 2,2× und bei den Primzahlen 1,9× schneller. Dieser Rust-Code braucht 6,3× so viele Tokens.
 

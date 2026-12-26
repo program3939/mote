@@ -2,7 +2,8 @@
 
    Memory.  Heap references are 32 bit: address / 8.  Objects have no headers and no reference counts.
      T  bump arena for objects, strings and small buffers      4 GiB .. 16 GiB
-     P  grown buffers, with free lists                          16 GiB .. 32 GiB
+     P  grown buffers, with free lists                          16 GiB .. 28 GiB
+     K  strings stored in containers older than the region      28 GiB .. 32 GiB
      S  scratch of the collector                                32 GiB .. 40 GiB
    A region is a loop iteration or a call.  At its end the compiler knows every variable that can still reach
    memory allocated inside it.  Usually there is none and T is reset with one store.  Otherwise the region keeps

@@ -4,7 +4,7 @@ Rust-Seite: unveränderter fremder Originalcode, `opt-level=3`, LTO und `target-
 
 ## Urteil je Ziel
 
-Grundlage sind drei unabhängige Testrunden mit zusammen 35 fremden Aufgaben. Der Compiler war jeweils eingefroren, bevor ich die Aufgaben geöffnet habe.
+Grundlage sind drei unabhängige Testrunden mit zusammen 35 fremden Aufgaben. Der Compiler war jeweils eingefroren, bevor die Aufgaben geöffnet wurden.
 
 | Ziel | Erreicht? | Beleg |
 |---|---|---|
@@ -17,7 +17,7 @@ Mote ist im Mittel etwa so schnell wie Rust. Bei Zahlenschleifen, die der Compil
 
 ## Dritte Testrunde (unabhängig)
 
-16 Aufgaben aus kostya/LangArena, nach fester Regel gezogen, und die einzige passende Rust-Aufgabe aus lh3/biofast. Alle 17 ließen sich ausdrücken und liefern die offizielle Prüfsumme. „Unabhängig“ ist der eingefrorene Compiler. „Nachher“ ist der heutige Stand, bei dem ich die Aufgaben kannte, also kein unabhängiger Beleg.
+16 Aufgaben aus kostya/LangArena, nach fester Regel gezogen, und die einzige passende Rust-Aufgabe aus lh3/biofast. Alle 17 ließen sich ausdrücken und liefern die offizielle Prüfsumme. „Unabhängig“ ist der eingefrorene Compiler. „Nachher“ ist der heutige Stand, bei dem die Aufgaben bekannt waren, also kein unabhängiger Beleg.
 
 | Aufgabe | Rust ms | Mote ms | Tempo unabhängig | Tempo nachher | RAM Rust / Mote (MB) | RAM nachher | Token Rust / Mote |
 |---|--:|--:|--:|--:|--:|--:|--:|
@@ -41,23 +41,23 @@ Mote ist im Mittel etwa so schnell wie Rust. Bei Zahlenschleifen, die der Compil
 | **Geometrisches Mittel** | | | **1,19×** | **1,33×** | | | **3,06× weniger** |
 | Median | | | 1,17× | 1,20× | | | 2,85× weniger |
 
-- **Zwei Aufgaben sind nicht gleichwertig.** Mote hat keine regulären Ausdrücke, mein Programm sucht die Klammern direkt. Beim Matrixprodukt startet Rust 16 Threads auf 4 Kernen und darf Summen nicht umordnen, Mote rechnet mit einem Thread und SIMD. Ohne beide sind es 0,95× (Median 1,00×), nachher 1,08× (Median 1,06×).
+- **Zwei Aufgaben sind nicht gleichwertig.** Mote hat keine regulären Ausdrücke, das Mote-Programm sucht die Klammern direkt. Beim Matrixprodukt startet Rust 16 Threads auf 4 Kernen und darf Summen nicht umordnen, Mote rechnet mit einem Thread und SIMD. Ohne beide sind es 0,95× (Median 1,00×), nachher 1,08× (Median 1,06×).
 - CRC32: Der neuere LLVM in Rust erkennt die Bitschleife und ersetzt sie durch eine Tabelle. Mote nutzt LLVM 18, das kann es nicht.
 - Labyrinth: Rust legt die Zellen hintereinander ab, Mote hinter Verweisen.
 - LZW: Mote gab Texte, die in älteren Listen gespeichert waren, nie wieder frei. Das war der Anlass für den Umbau des Sammlers.
 - Beim Nachmessen lief die Maschine für beide Seiten schneller. Vergleichbar sind deshalb nur die Faktoren, nicht die Millisekunden.
-- Drei meiner Programme enthielten anfangs Fehler oder eine Form, die der Compiler nicht versteht. Ich habe sie laut Regel berichtigt, der Compiler blieb unverändert.
+- Drei Mote-Programme enthielten anfangs Fehler oder eine Form, die der Compiler nicht versteht. Sie wurden laut Regel berichtigt, der Compiler blieb unverändert.
 - Die Programmgröße ist hier nicht vergleichbar, weil das Rust-Programm alle Aufgaben der Sammlung enthält. Mote liegt nachher zwischen 5 und 35 KB je Aufgabe.
 
 ## Stand der Geschwindigkeit nach dem Umbau
 
-Diese Zahlen zeigen den Fortschritt. Unabhängig sind sie nicht, denn ich kannte die Aufgaben beim Optimieren.
+Diese Zahlen zeigen den Fortschritt. Unabhängig sind sie nicht, denn die Aufgaben waren beim Optimieren bekannt.
 
 | Sammlung | vorher | jetzt |
 |---|--:|--:|
 | 43 bekannte Aufgaben, Mittel (Median) | 1,48× (1,00×) | 1,83× (1,11×) |
 | davon langsamer als Rust (unter 0,97×) | 18 | 11 |
-| 30 Alltagsprogramme, beide Fassungen von mir | nicht gemessen | 1,26×, langsamstes 0,86× |
+| 30 Alltagsprogramme, beide Fassungen aus diesem Projekt | nicht gemessen | 1,26×, langsamstes 0,86× |
 
 - Die beiden rekursiven Fibonacci-Aufgaben sind nicht enthalten. Mote ist dort 400- bis 800-mal schneller, weil LLVM nach dem Ausrollen doppelte Aufrufe streicht. Das ist ein Sonderfall.
 - Nach einem Neustart lief die Maschine schneller. Die Rust-Zeiten für „jetzt“ sind deshalb neu gemessen, immer im Wechsel mit Mote.
@@ -91,7 +91,7 @@ Aufgaben vor dem Öffnen festgelegt, Compiler vorher eingefroren. Alle 8 Aufgabe
 
 ## Erste Testrunde
 
-Nur die Spalte „unabhängig“ ist ein Beleg. Danach habe ich allgemeine Schwächen behoben und kannte die Aufgaben dabei.
+Nur die Spalte „unabhängig“ ist ein Beleg. Danach wurden allgemeine Schwächen behoben, dabei waren die Aufgaben bekannt. „Endstand“ meint den Stand nach dieser Behebung, noch vor dem Tempo-Umbau.
 
 | Aufgabe | Rust ms | Mote ms | Tempo unabhängig | Tempo Endstand | RAM Rust / Mote (MB) | Größe Rust / Mote (KB) | Token Rust / Mote |
 |---|--:|--:|--:|--:|--:|--:|--:|
@@ -107,10 +107,10 @@ Nur die Spalte „unabhängig“ ist ein Beleg. Danach habe ich allgemeine Schw�
 | Ähnliche Beiträge | 29 | 60 | 0,40× | 0,48× | 4,9 / 14,8 | 414 / 33,1 | 826 / 289 |
 | **Geometrisches Mittel** | | | **0,43×** | **0,88×** | | **24× kleiner** | **2,59× weniger** |
 
-- Die Primzahlen waren im ersten Test 150× langsamer. Ursache war ein Fehler, den ich kurz vor dem Einfrieren eingebaut hatte.
-- Bei „Ähnliche Beiträge“ fehlte meinem Programm anfangs ein Trick des Originals. Im Endstand ist er enthalten.
+- Die Primzahlen waren im ersten Test 150× langsamer. Ursache war ein Fehler, der kurz vor dem Einfrieren in den Compiler gelangt war.
+- Bei „Ähnliche Beiträge“ fehlte dem Mote-Programm anfangs ein Trick des Originals. Im Endstand ist er enthalten.
 - Beim Brainfuck-Interpreter lief Rust im unabhängigen Test ohne den Schalter `QUIET`, im Endstand mit. Die Rust-Zeit ist in beiden Fällen etwa gleich.
-- JSON ist mit der untypisierten Rust-Fassung verglichen, die wie Mote einen Baum aufbaut. Rusts typisierte Fassung ist etwa 3× schneller als Mote.
+- JSON ist mit der untypisierten Rust-Fassung verglichen, die wie Mote einen Baum aufbaut. Rusts typisierte Fassung ist etwa 3× schneller als Mote. Eines der drei Ergebnisse weicht in der letzten Stelle ab, weil Mote Summen umordnen darf.
 - Base64: Rust ruft eine fertige Bibliothek auf, Mote enthält den ganzen Algorithmus. Daher hat Mote dort mehr Token.
 
 ## Grenzen und Zielkonflikte
@@ -120,7 +120,7 @@ Nur die Spalte „unabhängig“ ist ein Beleg. Danach habe ich allgemeine Schw�
 - **Größe.** Ein Hello World ohne Standardbibliothek ist in Rust mit 300 Byte kleiner als in Mote (920 Byte, mit `--small` 776 Byte).
 - **Fließkommasummen** können in den letzten Stellen abweichen.
 - **Sicherheit.** Zugriff über `nil` stürzt ab. Rust schließt solche Fehler beim Übersetzen aus.
-- **Reife.** Der Compiler ist jung. Beim Testen fand ich mehrere stille Speicherfehler, den letzten beim Umbau des Sammlers. Sie sind behoben, weitere sind möglich.
+- **Reife.** Der Compiler ist jung. Beim Testen traten mehrere stille Speicherfehler auf, der letzte beim Umbau des Sammlers. Sie sind behoben, weitere sind möglich.
 - **Fehlt ganz:** Threads, Netzwerk, reguläre Ausdrücke, Zufallszahlen. Vier der 18 Aufgaben der ersten Entwicklungssammlung (Regex, HTTP-Server, Koroutinen, secp256k1) sind nicht umgesetzt.
 - **RISC-V** funktioniert, aber ohne SIMD und nur im Emulator geprüft.
 
@@ -284,4 +284,4 @@ Benötigt Linux, Python 3.12+ sowie clang und lld 18.
 ./mote build holdout2/fibonacci.mo -o fib && ./fib 40
 ```
 
-Die ganze Sprache steht auf einer Seite in `SPEC.md`, die Messregeln in `PROTOCOL.md`.
+Die ganze Sprache steht auf einer Seite in [SPEC.md](SPEC.md), eine Einführung in [docs/ANLEITUNG.md](docs/ANLEITUNG.md). Die Messregeln stehen in [PROTOCOL.md](PROTOCOL.md), das Nachstellen erklärt [docs/MESSEN.md](docs/MESSEN.md).

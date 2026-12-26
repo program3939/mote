@@ -1,0 +1,8 @@
+// tokens of test round 1: Rust and Mote sources without comments, five tokenizers.   MOTE_TMP=... node round1.mjs   (after dev/setup.sh and npm install)
+import fs from 'fs'; import {T} from './tk.mjs'; import {fileURLToPath} from 'url'; const ROOT=fileURLToPath(new URL('../../',import.meta.url)), TMP=process.env.MOTE_TMP;
+const R=ROOT+'holdout/', H=TMP+'/hold/';
+const F={nqueen:'plb2/src/rust/nqueen.rs',matmul:'plb2/src/rust/matmul.rs',sudoku:'plb2/src/rust/sudoku.rs',bedcov:'plb2/src/rust/bedcov.rs',matmulk:'benchmarks/matmul/matmul.rs/src/main.rs',primes:'benchmarks/primes/primes.rs/src/main.rs',base64:'benchmarks/base64/base64.rs/src/bin/base64.rs',bf:'benchmarks/brainfuck/bf.rs/src/main.rs',jsonavg:'benchmarks/json/json.rs/src/json_value.rs',related:'related_post_gen/rust/src/main.rs'};
+const rs=s=>s.replace(/^\s*\/\/.*$/gm,'').replace(/\s\/\/ .*$/gm,'').replace(/^.*notify!?.*$/gm,'').replace(/\n\s*\n/g,'\n').trim(); const mo=s=>s.replace(/^\s*#.*$/gm,'').replace(/\n\s*\n/g,'\n').trim();
+let g={}; const out={}; for(const [n,f] of Object.entries(F)){ const a=rs(fs.readFileSync(H+f,'utf8')), b=mo(fs.readFileSync(R+n+'.mo','utf8')); const r={}; for(const k in T){ r[k]=[T[k](a),T[k](b)]; (g[k]??=[]).push(r[k][0]/r[k][1]); } out[n]=r; console.log(n.padEnd(9),'o200k rust',r.o200k[0],'mote',r.o200k[1],(r.o200k[0]/r.o200k[1]).toFixed(2)+'x'); }
+for(const k in g){ const v=[...g[k]].sort((a,b)=>a-b); console.log(k.padEnd(8),'geomean',Math.exp(v.reduce((s,x)=>s+Math.log(x),0)/v.length).toFixed(2),'median',((v[4]+v[5])/2).toFixed(2),'range',v[0].toFixed(2),v[9].toFixed(2)); }
+fs.writeFileSync(R+'tokens.json',JSON.stringify(out));

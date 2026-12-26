@@ -1,7 +1,7 @@
 """Question 4b: how do compile time and code size grow with program size?  'deep': each function calls the previous one twice.  'wide': many different functions and loops."""
 import subprocess, time, os, json, sys
 CASES = [tuple([a.split(':')[0], int(a.split(':')[1])]) for a in sys.argv[1:]] or [('deep', 1), ('deep', 4), ('deep', 7), ('deep', 10), ('deep', 13), ('wide', 1), ('wide', 5), ('wide', 20), ('wide', 60)]
-A = '/home/user/mote/dev'; D = os.environ.get('MOTE_TMP', '/tmp'); LIM = 40
+A = os.path.dirname(os.path.abspath(__file__)); D = os.environ.get('MOTE_TMP', '/tmp'); LIM = 40
 def deep(n):
     m = ['f0(x)=x*3%7+1']; r = ['fn f0(x: i64) -> i64 { (x * 3).rem_euclid(7) + 1 }']
     for k in range(1, n+1): m.append(f'f{k}(x)=f{k-1}(x)+f{k-1}(x+{k})*{k}%1000'); r.append(f'fn f{k}(x: i64) -> i64 {{ f{k-1}(x) + (f{k-1}(x + {k}) * {k}).rem_euclid(1000) }}')
@@ -20,7 +20,7 @@ def go(cmd):
 from concurrent.futures import ThreadPoolExecutor
 def case(a):
     kind, n = a; m, r = (deep if kind == 'deep' else wide)(n); f = f'{D}/scale2_{kind}{n}'; open(f+'.mo', 'w').write(m); open(f+'.rs', 'w').write(r); out = []
-    for cmd, x in ((['/home/user/mote/mote', 'build', f+'.mo', '-o', f+'.m'], f+'.m'), (['rustc', '--edition', '2024', '-Copt-level=3', '-Ctarget-cpu=native', '-Clto=fat', '-Ccodegen-units=1', '-Cpanic=abort', '-Cstrip=symbols', f+'.rs', '-o', f+'.r'], f+'.r')):
+    for cmd, x in (([A+'/../mote', 'build', f+'.mo', '-o', f+'.m'], f+'.m'), (['rustc', '--edition', '2024', '-Copt-level=3', '-Ctarget-cpu=native', '-Clto=fat', '-Ccodegen-units=1', '-Cpanic=abort', '-Cstrip=symbols', f+'.rs', '-o', f+'.r'], f+'.r')):
         t = go(cmd); out.append((t, os.path.getsize(x) if t and t > 0 else 0, subprocess.run([x], capture_output=True, text=True, timeout=20).stdout.strip() if t and t > 0 else '-'))
     return kind, n, out
 if __name__ == '__main__':

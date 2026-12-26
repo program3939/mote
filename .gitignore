@@ -1,5 +1,4 @@
 __pycache__/
 *.pyc
 node_modules/
-holdout/x.json
-/v1/bench/tokens/node_modules
+package-lock.json
