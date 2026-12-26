@@ -1,90 +1,90 @@
-# Kritische Prüfung der Ergebnisse
+# Critical audit of the results
 
-Der Compiler wurde vor der Prüfung eingefroren und nicht verändert. Alle Skripte und Rohdaten liegen in `audit/`.
+The compiler was frozen before the audit and not changed. All scripts and raw data are in `audit/`.
 
-## Kurzfassung
+## Summary
 
-| Ursprüngliche Aussage | Nach der Prüfung |
+| Original claim | After the audit |
 |---|---|
-| 4× weniger Tokens | Hält gegen idiomatisches Rust, typische Aufgabe aber eher **3×**. Dazu einmalig rund 750 Tokens Sprachbeschreibung. |
-| 4,2× schneller | Hält nur für die eigenen Aufgaben gegen normal geschriebenes Rust. Auf fremden Aufgaben **1,1×**, gegen bestmögliches Rust **1,04×**. |
-| 129× kleinere Programme | **Nicht haltbar.** Gegen Rust ohne Standardbibliothek 0,9× bis 1,25×, bei größeren Programmen wird Mote größer. |
-| 18× weniger Arbeitsspeicher | **Nicht haltbar.** Ohne Standardbibliothek im Median 1,14×. |
-| Identische Funktion | Nur bei gültigen Eingaben. Gleitkommasummen können in der letzten Stelle abweichen. |
+| 4× fewer tokens | Holds against idiomatic Rust, but a typical task is closer to **3×**. In addition, a one-time cost of about 750 tokens for the language description. |
+| 4.2× faster | Holds only for the own tasks against normally written Rust. On foreign tasks **1.1×**, against the best possible Rust **1.04×**. |
+| 129× smaller programs | **Does not hold.** Against Rust without the standard library 0.9× to 1.25×, with larger programs Mote becomes larger. |
+| 18× less memory | **Does not hold.** Without the standard library the median is 1.14×. |
+| Identical function | Only for valid input. Floating point sums can differ in the last digit. |
 
-## 1. Hatte Rust alle Optimierungen?
+## 1. Did Rust have all optimisations?
 
-LTO, `codegen-units=1`, `panic=abort`, `strip` und `target-cpu=native` waren aktiv. Nachgetestet wurden profilgesteuerte Optimierung und volle 512-Bit-Vektoren (`audit/flags.py`). Das ändert wenig, am meisten bei `sumdiv` (1,36× wird 1,09×).
+LTO, `codegen-units=1`, `panic=abort`, `strip` and `target-cpu=native` were active. Profile-guided optimisation and full 512-bit vectors were tested afterwards (`audit/flags.py`). They change little, most of all for `sumdiv` (1.36× becomes 1.09×).
 
-## 2. Sind Algorithmen und Verhalten vergleichbar?
+## 2. Are algorithms and behaviour comparable?
 
-**Algorithmen: teilweise nicht.** Mote ersetzt unter der Haube Verfahren, bei denen der eigene Rust-Code das naheliegende nutzte: Auswahl statt Sortieren (`median`), Bits statt Bytes (`sieve`), Lesen im Strom statt am Stück (`ints`), schnellere Hashfunktion (`words`), gemerkte Zwischenergebnisse (`fib`).
+**Algorithms: partly not.** Under the hood, Mote replaces methods where the own Rust code used the obvious one: selection instead of sorting (`median`), bits instead of bytes (`sieve`), reading as a stream instead of in one piece (`ints`), a faster hash function (`words`), memoised intermediate results (`fib`).
 
-Darf Rust pro Aufgabe Algorithmus und Details frei wählen (`audit/expert.py`), bleibt im Mittel 1,04×. Mote gewinnt 9 von 15. Rust ist dann beim Sieb 6,5×, bei der Editierdistanz 2,2× und bei den Primzahlen 1,9× schneller. Dieser Rust-Code braucht 6,3× so viele Tokens.
+If Rust may choose algorithm and details freely for each task (`audit/expert.py`), 1.04× remains on average. Mote wins 9 of 15. Rust is then 6.5× faster in the sieve, 2.2× in the edit distance and 1.9× in the primes. This Rust code needs 6.3× as many tokens.
 
-**Verhalten: nicht gleich.** Bei fehlerhaften Eingaben bricht Rust ab, Mote rechnet weiter und liefert falsche Werte ohne Meldung:
+**Behaviour: not the same.** With malformed input Rust aborts, while Mote carries on and yields wrong values without a message:
 
-| Eingabe | Rust | Mote |
+| Input | Rust | Mote |
 |---|---|---|
-| `12abc 5` | Abbruch | 17 |
-| `99999999999999999999 1` | Abbruch | 7766279631452241920 |
-| zweite Zeile fehlt (`edit`) | Abbruch | 3 |
+| `12abc 5` | aborts | 17 |
+| `99999999999999999999 1` | aborts | 7766279631452241920 |
+| second line missing (`edit`) | aborts | 3 |
 
-Rust prüft außerdem Indizes, Mote nicht. Summen von Gleitkommazahlen können in der letzten Stelle abweichen (bei `spectral` ab der 16. Stelle).
+Rust also checks indices, Mote does not. Sums of floating point numbers can differ in the last digit (from the 16th digit on in `spectral`).
 
-## 3. Größe und Speicher ohne Standardbibliothek
+## 3. Size and memory without the standard library
 
-Alle 17 Rust-Programme wurden aus demselben Quelltext mit `no_std`, ohne libc und mit Motes Linker-Optionen gebaut (`audit/nostd.py`). Debug-Symbole waren immer entfernt.
+All 17 Rust programs were built from the same source code with `no_std`, without libc and with the linker options of Mote (`audit/nostd.py`). Debug symbols were always removed.
 
-| Rust-Variante | Größe im Verhältnis zu Mote | RAM im Verhältnis zu Mote |
+| Rust variant | Size relative to Mote | RAM relative to Mote |
 |---|--:|--:|
-| mit Standardbibliothek (ursprünglicher Vergleich) | 129× | 17,6× |
-| `no_std` | 3,1× | |
-| `no_std`, schlanke Zahlenausgabe wie in Mote | 1,25× | 1,7× (Median 1,14×) |
-| dasselbe mit `opt-level=z` | **0,89×**, Rust ist kleiner | |
+| with the standard library (original comparison) | 129× | 17.6× |
+| `no_std` | 3.1× | |
+| `no_std`, lean number output as in Mote | 1.25× | 1.7× (median 1.14×) |
+| the same with `opt-level=z` | **0.89×**, Rust is smaller | |
 
-Der verbleibende RAM-Unterschied kommt aus zwei Punkten: Mote liest Eingaben im Strom und speichert Wahrheitswerte als Bits. Beides ginge in Rust auch.
+The remaining RAM difference has two causes: Mote reads input as a stream and stores truth values as bits. Both would be possible in Rust as well.
 
-## 4. Halten die Vorteile bei großen, komplexen Anwendungen?
+## 4. Do the advantages hold for large, complex applications?
 
-**Dafür gibt es keinen Beleg, und einiges spricht dagegen.**
+**There is no evidence for that, and several things speak against it.**
 
-**Fremde Aufgaben** (`audit/holdout.py`): Von 18 Aufgaben der Sammlung [Programming-Language-Benchmarks](https://github.com/hanabi1224/Programming-Language-Benchmarks) ließen sich nur 6 in Mote schreiben, davon 3 mit exakt gleicher Ausgabe. Es fehlen unter anderem Zeichenketten, Datenstrukturen, Hashtabellen, große Zahlen und Netzwerk.
+**Foreign tasks** (`audit/holdout.py`): of 18 tasks from the collection [Programming-Language-Benchmarks](https://github.com/hanabi1224/Programming-Language-Benchmarks), only 6 could be written in Mote, 3 of them with exactly the same output. Among other things, strings, data structures, hash tables, big numbers and networking are missing.
 
-| Aufgabe | einfaches Rust / Mote | schnellstes Rust / Mote |
+| Task | simple Rust / Mote | fastest Rust / Mote |
 |---|--:|--:|
-| nsieve | 1,29× | 0,80× |
-| fannkuch | 0,68× | 0,36× |
-| nbody | 0,98× | 0,97× |
-| spectral | 1,71× | 1,11× |
-| mandelbrot (ohne Prüfsumme) | 1,29× | 1,09× |
-| lru (gleiche Datenstruktur) | 0,98× | 0,98× |
-| **Mittel** | **1,11×** | **0,83×** |
+| nsieve | 1.29× | 0.80× |
+| fannkuch | 0.68× | 0.36× |
+| nbody | 0.98× | 0.97× |
+| spectral | 1.71× | 1.11× |
+| mandelbrot (without checksum) | 1.29× | 1.09× |
+| lru (same data structure) | 0.98× | 0.98× |
+| **Mean** | **1.11×** | **0.83×** |
 
-**Wachstum** (`audit/scale.py`):
+**Growth** (`audit/scale.py`):
 
-| Programm | Übersetzen Mote | Übersetzen Rust | Größe Mote | Größe Rust |
+| Program | Compiling Mote | Compiling Rust | Size Mote | Size Rust |
 |---|--:|--:|--:|--:|
-| 20 Funktionen | 1,4 s | 3,7 s | 61 KB | 304 KB |
-| 60 Funktionen | 3,1 s | 5,1 s | 150 KB | 322 KB |
-| 150 Funktionen | 7,0 s | 7,4 s | 339 KB | 377 KB |
-| 250 Funktionen | 15,6 s | 8,8 s | **589 KB** | **458 KB** |
-| 17 verschachtelte Ebenen | über 60 s | 3,5 s | | |
+| 20 functions | 1.4 s | 3.7 s | 61 KB | 304 KB |
+| 60 functions | 3.1 s | 5.1 s | 150 KB | 322 KB |
+| 150 functions | 7.0 s | 7.4 s | 339 KB | 377 KB |
+| 250 functions | 15.6 s | 8.8 s | **589 KB** | **458 KB** |
+| 17 nested levels | over 60 s | 3.5 s | | |
 
-Das Größenwachstum kommt zu rund zwei Dritteln aus der Vektorisierung jeder Schleife: Ohne sie sind es bei 60 Funktionen 47 statt 150 KB, Rusts eigener Anteil liegt bei 25 KB. Außerdem setzt Mote jede Funktion an jeder Aufrufstelle ein. Bei tiefer Verschachtelung wächst der Aufwand deshalb exponentiell. Das ist ein Entwurfsfehler, kein Messproblem.
+About two thirds of the size growth comes from vectorising every loop: without it, 60 functions take 47 instead of 150 KB, while Rust's own share is 25 KB. Mote also inlines every function at every call site. With deep nesting the effort therefore grows exponentially. This is a design flaw, not a measuring problem.
 
-## 5. Wie entstanden die Mittelwerte?
+## 5. How were the averages obtained?
 
-- 17 Benchmarks, für Zeit 15 gewertet. `hello` und `fib` sind ausgenommen, mit ihnen wären es 5,9× gewesen.
-- Geometrisches Mittel der Verhältnisse, je Programm der schnellste von 5 bis 25 abwechselnden Läufen. Mit dem mittleren Lauf wären es 3,85× statt 4,15×.
-- 95-%-Bereich bei anderer Aufgabenauswahl: 2,7× bis 6,4×.
-- Gleiche Programme schwanken auf dieser virtuellen Maschine im Median um 24 %, im schlimmsten Fall um 79 %.
+- 17 benchmarks, 15 counted for time. `hello` and `fib` are excluded, with them it would have been 5.9×.
+- Geometric mean of the ratios, for each program the fastest of 5 to 25 alternating runs. With the median run it would be 3.85× instead of 4.15×.
+- 95 % range for a different choice of tasks: 2.7× to 6.4×.
+- On this virtual machine, identical programs vary by 24 % in the median and by 79 % in the worst case.
 
-**Der schwerste Mangel:** Alle Aufgaben, beide Fassungen und der Compiler stammen von derselben Quelle, und der Compiler wurde an genau diesen Aufgaben verbessert. Der Abstand zwischen 4,2× (eigene) und 1,1× (fremde Aufgaben) zeigt, wie stark das wirkt.
+**The most serious flaw:** all tasks, both versions and the compiler come from the same source, and the compiler was improved on exactly these tasks. The gap between 4.2× (own tasks) and 1.1× (foreign tasks) shows how strong this effect is.
 
-## Was übrig bleibt
+## What remains
 
-1. **Tokens:** rund 3× weniger bei typischen Aufgaben, auch gegenüber fremdem Rust-Code. Lohnt sich ab etwa 6 kleinen Programmen je Prompt.
-2. **Tempo ohne Aufwand:** Bei Rechenkernen, die zum Modell passen, erreicht kurzer Mote-Code das Tempo von aufwendig optimiertem Rust.
+1. **Tokens:** about 3× fewer in typical tasks, also compared with foreign Rust code. Worthwhile from about 6 small programs per prompt.
+2. **Speed without effort:** in computing kernels that fit the model, short Mote code reaches the speed of elaborately optimised Rust.
 
-Nicht geprüft: echte schwache Geräte, Energieverbrauch, Fehlerquote von LLMs beim Schreiben von Mote, Wiederholung durch Dritte.
+Not examined: real weak devices, energy consumption, the error rate of LLMs when writing Mote, repetition by third parties.

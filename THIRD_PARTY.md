@@ -1,24 +1,24 @@
-# Hinweise zu fremden Vorlagen
+# Notes on third-party originals
 
-Der Compiler, die Laufzeit, die Module, die Anleitung und das Download-Paket enthalten keinen fremden Quelltext.
+The compiler, the runtime, the modules, the guide and the download package contain no foreign source code.
 
-Die Vergleichsprogramme in `holdout/`, `holdout2/`, `holdout3/`, `v1/audit/holdout/` und ein Teil der Programme in `dev/` sind in Mote geschriebene Nachbildungen von Aufgaben aus öffentlichen Sammlungen. Sie dienen nur dem Vergleich, sind nicht Teil des Download-Pakets und werden nicht kommerziell lizenziert.
+The benchmark programs in `holdout/`, `holdout2/`, `holdout3/`, `v1/audit/holdout/` and some of the programs in `dev/` are versions, written in Mote, of tasks from public collections. They serve only for comparison, are not part of the download package and are not licensed commercially.
 
-| Sammlung | Urhebervermerk | Lizenz |
+| Collection | Copyright notice | License |
 |---|---|---|
 | [kostya/benchmarks](https://github.com/kostya/benchmarks) | Copyright (c) 2014 'Konstantin Makarchev' | MIT |
 | [kostya/LangArena](https://github.com/kostya/LangArena) | Copyright (c) 2026 'Konstantin Makarchev' | MIT |
 | [jinyus/related_post_gen](https://github.com/jinyus/related_post_gen) | Copyright (c) 2023 | MIT |
 | [jabbalaci/SpeedTests](https://github.com/jabbalaci/SpeedTests) | Copyright (c) 2020-2022 Jabba Laci | MIT |
-| [frol/completely-unscientific-benchmarks](https://github.com/frol/completely-unscientific-benchmarks) | Copyright (c) 2018 The Completely Unscientific Benchmarks Developers | MIT oder Apache 2.0, hier MIT |
+| [frol/completely-unscientific-benchmarks](https://github.com/frol/completely-unscientific-benchmarks) | Copyright (c) 2018 The Completely Unscientific Benchmarks Developers | MIT or Apache 2.0, here MIT |
 | [niklas-heer/speed-comparison](https://github.com/niklas-heer/speed-comparison) | Copyright (c) 2018 Niklas Heer | MIT |
 | [hanabi1224/Programming-Language-Benchmarks](https://github.com/hanabi1224/Programming-Language-Benchmarks) | Copyright (c) 2021 hanabi1224 | MIT |
 | [attractivechaos/plb2](https://github.com/attractivechaos/plb2) | | CC0 1.0 |
-| [bddicken/languages](https://github.com/bddicken/languages) | | keine Angabe |
-| [drujensen/fib](https://github.com/drujensen/fib) | | keine Angabe |
-| [lh3/biofast](https://github.com/lh3/biofast) | | keine Angabe |
+| [bddicken/languages](https://github.com/bddicken/languages) | | not stated |
+| [drujensen/fib](https://github.com/drujensen/fib) | | not stated |
+| [lh3/biofast](https://github.com/lh3/biofast) | | not stated |
 
-## Text der MIT-Lizenz
+## Text of the MIT license
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

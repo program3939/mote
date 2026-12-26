@@ -26,6 +26,6 @@ def case(a):
 if __name__ == '__main__':
     base = None; res = []
     for kind, n, ((tm, sm, om), (tr, sr, o2)) in ThreadPoolExecutor(3).map(case, CASES):
-        s = lambda t: '  >40 s' if t is None else ' FEHLER' if t < 0 else f'{t:6.1f}s'
+        s = lambda t: '  >40 s' if t is None else '  ERROR' if t < 0 else f'{t:6.1f}s'
         print(f'{kind} {n:4}  compile mote {s(tm)} rust {s(tr)}   size mote {sm/1024:8.1f} KB  rust {sr/1024:7.1f} KB (minus 297 KB std: {sr/1024-297:6.1f})', '' if om == o2 or '-' in (om, o2) else f'DIFF {om} {o2}', flush=True); res.append((kind, n, tm, tr, sm, sr))
     json.dump(res, open(A+'/scale.json', 'w'))

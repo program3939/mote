@@ -1,46 +1,43 @@
-# Messprotokoll für Mote 2
+# Measuring protocol for Mote 2
 
-Festgelegt vor Beginn der Entwicklung (Zeitstempel: erster Commit dieser Datei).
+Laid down before development started (timestamp: first commit of this file). This is a translation, the German original is preserved in the history.
 
-## Entwicklungsaufgaben (dürfen den Compiler beeinflussen)
-- die 17 Aufgaben aus `v1/bench`
-- die 18 Aufgaben aus hanabi1224/Programming-Language-Benchmarks, deren Quellen in der Prüfung von v1 bereits gelesen wurden
+## Development tasks (may influence the compiler)
+- the 17 tasks from `v1/bench`
+- the 18 tasks from hanabi1224/Programming-Language-Benchmarks whose sources had already been read during the audit of v1
 
-## Testaufgaben (werden erst nach dem Einfrieren des Compilers geöffnet)
-- kostya/benchmarks: alle Aufgaben mit Rust-Fassung
-- attractivechaos/plb2: alle Aufgaben mit Rust-Fassung
-- jinyus/related_post_gen: Rust-Fassung
+## Test tasks (opened only after the compiler is frozen)
+- kostya/benchmarks: all tasks with a Rust version
+- attractivechaos/plb2: all tasks with a Rust version
+- jinyus/related_post_gen: Rust version
 
-Diese Sammlungen waren dem Namen nach und in groben Zügen vorher bekannt. Quelltexte und Eingaben werden erst nach dem Einfrieren geöffnet.
+These collections were known beforehand by name and in rough outline. Sources and inputs are opened only after freezing.
 
-## Regeln
-1. Compiler, Laufzeit und Sprachbeschreibung werden vor dem Öffnen per Commit eingefroren. Danach keine Änderung an Mote für die gemeldeten Hauptzahlen. Notwendige Fehlerkorrekturen werden einzeln genannt.
-2. Jede Testaufgabe zählt. Nicht ausdrückbare Aufgaben werden als Fehlschlag gemeldet.
-3. Die Rust-Fassung ist der fremde Originalcode. Zusätzlich, wo möglich, Rust ohne Standardbibliothek für Größe und Speicher.
-4. Gleiche Datenstrukturen und Algorithmen. Weicht Mote ab, wird das genannt und die Rust-Fassung angeglichen.
-5. Berichtet werden geometrisches Mittel, Median, Spannweite, alle Einzelwerte und die Laufschwankung.
-6. Tokens: o200k-Tokenizer, Kommentare entfernt.
+## Rules
+1. Compiler, runtime and language description are frozen by a commit before the tasks are opened. After that, Mote is not changed for the reported main numbers. Necessary bug fixes are listed individually.
+2. Every test task counts. Tasks that cannot be expressed are reported as failures.
+3. The Rust version is the foreign original code. In addition, where possible, Rust without the standard library for size and memory.
+4. Same data structures and algorithms. If Mote deviates, this is stated and the Rust version is adapted.
+5. Reported are geometric mean, median, range, all single values and the variation between runs.
+6. Tokens: o200k tokenizer, comments removed.
 
-## Nachtrag: zweite Testrunde (festgelegt vor dem Öffnen)
-Die erste Testrunde ist gemessen (Tag `testergebnis`, `holdout/frozen.json`). Danach wurden allgemeine Schwächen behoben, dabei waren die zehn Aufgaben bekannt; sie zählen ab jetzt als Entwicklungsaufgaben.
+## Addendum: second test round (laid down before opening)
+The first test round has been measured (commit `2aa3040`, `holdout/frozen.json`). After that, general weaknesses were fixed while the ten tasks were known; from now on they count as development tasks.
 
-Neue Testaufgaben, erst nach dem Einfrieren (Tag `eingefroren2`) geöffnet:
+New test tasks, opened only after freezing (commit `3e820be`):
 - bddicken/languages
 - frol/completely-unscientific-benchmarks
 - niklas-heer/speed-comparison
 - jabbalaci/SpeedTests
 - drujensen/fib
 
-Regeln wie oben. Es zählt jede Aufgabe mit Rust-Fassung. Gibt es mehrere Rust-Fassungen, zählt die gewöhnliche (ohne handgeschriebenes SIMD, ohne Threads, ohne `unsafe`); schnellere Fassungen werden zusätzlich genannt. Sammlungen, die nicht erreichbar sind, werden genannt.
+Rules as above. Every task with a Rust version counts. If there are several Rust versions, the ordinary one counts (without hand-written SIMD, without threads, without `unsafe`); faster versions are mentioned in addition. Collections that cannot be reached are named.
 
-## Dritte Testrunde (festgelegt vor dem Öffnen, Schwerpunkt Geschwindigkeit)
-Alle bisherigen Aufgaben und die 30 Programmpaare in `dev/pairs` sind Entwicklungsaufgaben.
+## Third test round (laid down before opening, focus on speed)
+All previous tasks and the 30 program pairs in `dev/pairs` are development tasks.
 
-Neue Testaufgaben, erst nach dem Einfrieren (Tag `eingefroren3`) geöffnet, bisher nur dem Namen nach bekannt:
+New test tasks, opened only after freezing (commit `b84de32`), so far known only by name:
 - kostya/LangArena
 - lh3/biofast
 
-Auswahl: Hat eine Sammlung mehr als 16 Aufgaben mit Rust-Fassung, zählen die 16 mit den kleinsten MD5-Werten ihres Aufgabennamens (Kleinbuchstaben). Aufgaben, deren Kern eine fremde C-Bibliothek ist, werden genannt und ebenfalls gezählt. Mote-Programme werden einmal nach dem Rust-Original geschrieben, mit denselben Algorithmen und Datenstrukturen; Fehler im Mote-Programm dürfen behoben werden, am Compiler ändert sich für die Hauptzahl nichts. Nicht ausdrückbare oder falsch rechnende Aufgaben zählen als Fehlschlag.
-
-## Verweise
-Die oben mit ihrem Tag genannten Stände stehen mit ihrer Commit-Nummer in [docs/MESSEN.md](docs/MESSEN.md#den-eingefrorenen-compiler-messen).
+Selection: if a collection has more than 16 tasks with a Rust version, the 16 with the smallest MD5 values of their task name (lower case) count. Tasks whose core is a foreign C library are named and counted as well. Mote programs are written once after the Rust original, with the same algorithms and data structures; errors in the Mote program may be fixed, the compiler does not change for the main number. Tasks that cannot be expressed or compute wrong results count as failures.

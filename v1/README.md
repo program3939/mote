@@ -1,76 +1,78 @@
 # Mote
 
-Prototyp einer Programmiersprache für kurze, schnelle Rechenprogramme. Ziele: wenig LLM-Tokens, wenig Hardwarebedarf, hohe Geschwindigkeit. Alles andere ist nachrangig, auch Sicherheit.
+Prototype of a programming language for short, fast number-crunching programs. Goals: few LLM tokens, little hardware, high speed. Everything else is secondary, including safety.
+
+This is the first version, kept for reference only. The current language is described in the [main README](../README.md).
 
 ```
-count n in 2..1e6: all d in 2..=sqrt n: n%d     # Primzahlen zählen
-c=[i j: sum k: a[i,k]*b[k,j]]                   # Matrixprodukt
-(tally words)[:10]                              # häufigste Wörter aus stdin
+count n in 2..1e6: all d in 2..=sqrt n: n%d     # counting primes
+c=[i j: sum k: a[i,k]*b[k,j]]                   # matrix product
+(tally words)[:10]                              # most frequent words from stdin
 ```
 
-## Benutzen
+## Usage
 
-Voraussetzungen: Linux, Python 3.12+, `clang` und `lld` (getestet mit Version 18).
+Requirements: Linux, Python 3.12+, `clang` and `lld` (tested with version 18).
 
 ```
-./mote run datei.mo              # übersetzen und ausführen
-./mote build datei.mo -o prog    # eigenständiges Programm ohne libc
-./mote -e 'sum x<100: x*x'       # Einzeiler
-./mote build x.mo --check        # mit Indexprüfung
+./mote run file.mo               # compile and run
+./mote build file.mo -o prog     # standalone program without libc
+./mote -e 'sum x<100: x*x'       # one-liner
+./mote build x.mo --check        # with index checks
 ./mote build x.mo --target riscv64-unknown-linux-gnu --cpu rv64gc
 ```
 
-Die vollständige Sprachbeschreibung steht in `SPEC.md`. Sie hat rund 750 Tokens und passt damit in jeden Prompt.
+The complete language description is in `SPEC.md`. It has about 750 tokens and therefore fits into any prompt.
 
-## Woher der Vorsprung kommt
+## Where the lead comes from
 
-Mote nutzt wie Rust LLVM als Backend, sogar eine ältere Version (18 statt 22). Der Unterschied entsteht davor, durch das, was die Sprache garantiert:
+Like Rust, Mote uses LLVM as its backend, even an older version (18 instead of 22). The difference arises before that, from what the language guarantees:
 
-1. **Tokens wurden gemessen, nicht geschätzt.** `x<n` kostet 2 Tokens, `x in 0..n` 6, ein APL-Zeichen bis zu 3. Daraus entstand die Σ-Notation `sum x<n: ...` aus kurzen englischen Wörtern.
-2. **Reihenfolge ist nicht Teil der Bedeutung.** Rust muss erst beweisen, dass Schleifendurchläufe unabhängig sind. In Mote sind sie es per Definition. Der Compiler rechnet deshalb ganze Schleifenkörper samt innerer Schleifen für 8 bis 64 Werte gleichzeitig.
-3. **Fertige Spuren holen sich sofort neue Arbeit.** Bei Collatz oder Mandelbrot enden Schleifen verschieden früh. Freie SIMD-Spuren werden nachgefüllt, statt zu warten.
-4. **Zahlen haben keine Breite.** Der Compiler leitet die Wertebereiche ab und wählt 1, 8, 16, 32 oder 64 Bit selbst. Damit beweist er auch, wann schnelle Division exakt ist oder Randprüfungen entfallen.
-5. **Rekurrenzen beschreiben nur Abhängigkeiten.** Aus `d=[i,j: ... d[i-1,j] ...]` wird je nach Hardware eine SIMD-Wellenfront oder eine einzelne Zeile Speicher statt der ganzen Tabelle.
-6. **Funktionen sind rein.** Überlappende Rekursion wird automatisch gemerkt, ein `sort`, aus dem nur der Median gelesen wird, sortiert nicht.
-7. **Keine Laufzeit.** Kein libc, kein Allokator, keine Formatierungsmaschinerie. Nur benutzte Teile landen im Programm.
+1. **Tokens were measured, not estimated.** `x<n` costs 2 tokens, `x in 0..n` 6, an APL character up to 3. This led to the sigma notation `sum x<n: ...` made of short English words.
+2. **Order is not part of the meaning.** Rust first has to prove that loop iterations are independent. In Mote they are by definition. The compiler therefore computes whole loop bodies, including inner loops, for 8 to 64 values at once.
+3. **Finished lanes fetch new work immediately.** In Collatz or Mandelbrot, loops end at different times. Free SIMD lanes are refilled instead of waiting.
+4. **Numbers have no width.** The compiler derives the value ranges and picks 1, 8, 16, 32 or 64 bits itself. This also lets it prove when fast division is exact or when edge checks can be dropped.
+5. **Recurrences only describe dependencies.** Depending on the hardware, `d=[i,j: ... d[i-1,j] ...]` becomes a SIMD wavefront or a single row of memory instead of the whole table.
+6. **Functions are pure.** Overlapping recursion is memoised automatically, and a `sort` of which only the median is read does not sort.
+7. **No runtime.** No libc, no allocator, no formatting machinery. Only the parts that are used end up in the program.
 
-## Ergebnisse
+## Results
 
-Die Aussagen wurden nachträglich kritisch geprüft, siehe `AUDIT.md`. Mehrere frühere Zahlen waren irreführend. Belastbar ist:
+The claims were critically audited afterwards, see `AUDIT.md`. Several earlier numbers were misleading. What holds up:
 
-| | gegen normal geschriebenes Rust | gegen bestmögliches Rust |
+| | against normally written Rust | against the best possible Rust |
 |---|---|---|
-| Tokens | typisch 3× weniger, im Mittel 4× | im Mittel 11× weniger |
-| Zeit, eigene Aufgaben | 4,2× schneller im Mittel (0,9× bis 22×) | 1,04×, also Gleichstand |
-| Zeit, 6 fremde Aufgaben | 1,1× | 0,83×, also langsamer |
-| Programmgröße | 129× kleiner, aber fast nur wegen der Standardbibliothek | 0,9× gegen `no_std`, also kein Vorteil |
-| Arbeitsspeicher | 18× weniger, aus demselben Grund | Median 1,14× gegen `no_std` |
+| Tokens | typically 3× fewer, 4× on average | 11× fewer on average |
+| Time, own tasks | 4.2× faster on average (0.9× to 22×) | 1.04×, so a tie |
+| Time, 6 foreign tasks | 1.1× | 0.83×, so slower |
+| Program size | 129× smaller, but almost only because of the standard library | 0.9× against `no_std`, so no advantage |
+| Memory | 18× less, for the same reason | median 1.14× against `no_std` |
 
-Rohwerte der eigenen Aufgaben stehen in `RESULTS.md`.
+Raw values of the own tasks are in `RESULTS.md`.
 
-## Grenzen
+## Limits
 
-- **Keine Belege für große Anwendungen.** Von 18 fremden Aufgaben ließen sich nur 6 ausdrücken. Ab etwa 150 bis 250 Funktionen werden Mote-Programme größer als Rust-Programme, tief verschachtelte Funktionen übersetzen exponentiell langsam.
-- **Fehlerhafte Eingaben** führen ohne Meldung zu falschen Ergebnissen.
-- **SSE2 wurde auf derselben modernen CPU gemessen**, RISC-V in QEMU. Energie wurde nicht direkt gemessen.
-- **Ob LLMs Mote zuverlässig schreiben**, wurde nicht untersucht.
+- **No evidence for large applications.** Of 18 foreign tasks, only 6 could be expressed. From about 150 to 250 functions on, Mote programs become larger than Rust programs, and deeply nested functions compile exponentially slowly.
+- **Malformed input** leads to wrong results without a message.
+- **SSE2 was measured on the same modern CPU**, RISC-V in QEMU. Energy was not measured directly.
+- **Whether LLMs write Mote reliably** was not examined.
 
-## Was fehlt
+## What is missing
 
-Zeichenketten als Werte, Strukturen, allgemeine Hashtabellen, Dateien und Netzwerk, Module, Threads, 32-Bit-Mikrocontroller. Indizes werden ohne `--check` nicht geprüft, Fehler führen dann zu falschen Werten oder Abstürzen.
+Strings as values, structures, general hash tables, files and networking, modules, threads, 32-bit microcontrollers. Indices are not checked without `--check`, errors then lead to wrong values or crashes.
 
-## Nachprüfen
+## Verifying
 
 ```
-python3 tests/run.py             # 62 Programme in 6 Konfigurationen
-python3 tests/fuzz.py 400        # Zufallsprogramme gegen Python
-python3 bench/bench.py           # Zeiten, Größen, Speicher (braucht rustc)
+python3 tests/run.py             # 62 programs in 6 configurations
+python3 tests/fuzz.py 400        # random programs against Python
+python3 bench/bench.py           # times, sizes, memory (needs rustc)
 cd bench/tokens && npm install && node count.mjs
-python3 bench/report.py          # RESULTS.md neu erzeugen
+python3 bench/report.py          # generate RESULTS.md again
 ```
 
-Die Prüfskripte in `audit/` laufen ebenso, `holdout.py` braucht die fremde Sammlung und deren Pfad in `PLB`. `bench/riscv.py` braucht ein `qemu-riscv64` mit Plugin-Unterstützung und das übersetzte `bench/insn_count_plugin.c`.
+The audit scripts in `audit/` run the same way, `holdout.py` needs the foreign collection and its path in `PLB`. `bench/riscv.py` needs a `qemu-riscv64` with plugin support and the compiled `bench/insn_count_plugin.c`.
 
-## Aufbau
+## Structure
 
-`front.py` Lexer, Parser, Einsetzen von Funktionen · `back.py` Wertebereiche und LLVM-IR · `rt.c` Ein-/Ausgabe, Sortieren, Zählen · `mote` Kommandozeile
+`front.py` lexer, parser, inlining of functions · `back.py` value ranges and LLVM IR · `rt.c` input/output, sorting, counting · `mote` command line
