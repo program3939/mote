@@ -1,4 +1,4 @@
-"""all known tasks on one scoreboard: all.py label [-n runs] [tasks..]   Rust times are measured once and cached; every label is compared with 'basis'"""
+"""all known tasks on one scoreboard: all.py label [-n runs] [tasks..]   Rust and Mote runs alternate; every label is compared with 'basis'"""
 import os, sys, json, math, subprocess
 from concurrent.futures import ThreadPoolExecutor
 R = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); S = os.environ['MOTE_TMP']; P = os.environ['PLB']+'/bench/algorithm'; H, H2 = S+'/hold', S+'/hold2'; D = S+'/all'; os.makedirs(D, exist_ok=True)
@@ -15,7 +15,7 @@ def once(exe, a, inp, cwd):
 def key(b): return ' '.join(b.decode(errors='replace').split())[:300]
 if __name__ == '__main__':
     a = sys.argv[1:]; label = a.pop(0); n = int(a.pop(1)) if a and a[0] == '-n' else 3; a = [x for x in a if x != '-n']; names = [t for t in T if not a or any(t.endswith(x) or t.startswith(x) for x in a)]
-    f = D+'/rust.json'; rust = json.load(open(f)) if os.path.exists(f) else {}; f2 = D+f'/{label}.json'; res = json.load(open(f2)) if os.path.exists(f2) else {}; base = json.load(open(D+'/basis.json')) if os.path.exists(D+'/basis.json') else {}
+    f = D+f'/{label}.rust.json'; rust = json.load(open(f)) if os.path.exists(f) else {}; f2 = D+f'/{label}.json'; res = json.load(open(f2)) if os.path.exists(f2) else {}; base = json.load(open(D+'/basis.json')) if os.path.exists(D+'/basis.json') else {}
     def b(t):
         if os.path.exists(f'{D}/{t}'): os.unlink(f'{D}/{t}')
         r = subprocess.run([R+'/mote', 'build', T[t][0], '-o', f'{D}/{t}'], capture_output=True, text=True); return t, r.stderr[-300:] if r.returncode else ''
@@ -23,8 +23,9 @@ if __name__ == '__main__':
         if e: print('BUILD', t, e)
     for t in [t for t in names if os.path.exists(f'{D}/{t}')]:
         src, rb, ma, ra, inp, cwd = T[t]
-        if t not in rust: q = [once(rb, ra, inp, cwd) for _ in range(5)]; rust[t] = [min(x[0] for x in q), min(x[1] for x in q), key(q[0][3])]; json.dump(rust, open(f, 'w'))
-        q = [once(f'{D}/{t}', ma, inp, cwd) for _ in range(n)]
+        q, w = [], []
+        for _ in range(n): w.append(once(rb, ra, inp, cwd)); q.append(once(f'{D}/{t}', ma, inp, cwd))         # alternating, so that both see the same state of the machine
+        rust[t] = [min(x[0] for x in w), min(x[1] for x in w), key(w[0][3])]; json.dump(rust, open(f, 'w'))
         if any(x[2] for x in q): print(f'{t:14} FAILED'); continue
         res[t] = [min(x[0] for x in q), min(x[1] for x in q), os.path.getsize(f'{D}/{t}'), key(q[0][3])]; o = base.get(t)
         print(f'{t:14} rust {rust[t][0]:8.1f}  mote {res[t][0]:8.1f}  {rust[t][0]/res[t][0]:6.2f}x', f'  basis {o[0]:8.1f} {o[0]/res[t][0]:5.2f}x' if o and label != 'basis' else '', '' if not o or o[3] == res[t][3] or t in ('h.base64', 'g.loops') else '  OUTPUT CHANGED', flush=True)

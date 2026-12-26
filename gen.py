@@ -553,13 +553,13 @@ class Gen:
         """The outermost loop of ordinary code gets its region at once.  Everywhere else the region is opened only after an iteration
         really allocated something: loops that rarely allocate cost one comparison, and the first iteration's garbage falls to the enclosing region"""
         if now: return s.openfunction(h)
-        lazy = bool(s.regs) or s.i.hot; m = s.slot('[11 x i64]'); mk = s.slot('i64'); s.gl_rt('rt_rm'); op = h0 = None
+        lazy = bool(s.regs) or s.i.hot; m = s.slot('[12 x i64]'); mk = s.slot('i64'); s.gl_rt('rt_rm'); op = h0 = None
         if lazy: s.gl_rt('hp'); op, h0 = s.slot('i1'), s.slot('i64'); s.e(f'store i1 false, ptr {op}'); s.e(f'store i64 0, ptr {mk}'); s.e(f'store i64 {s.op("load i64, ptr @hp")}, ptr {h0}')
         r = (m, mk, h[1], op, h0); s.regs.append(r); h[2] = r
         if not lazy: s.doenter(r)
     def openfunction(s, h):
         """region of a whole function call: only once the surrounding region holds a fair amount of memory, so that small functions stay cheap"""
-        m = s.slot('[11 x i64]'); mk = s.slot('i64'); op = s.slot('i1'); s.gl_rt('rt_rm'); s.gl_rt('hp'); s.gl_rt('rt_fr'); s.e(f'store i1 false, ptr {op}'); s.e(f'store i64 0, ptr {mk}')
+        m = s.slot('[12 x i64]'); mk = s.slot('i64'); op = s.slot('i1'); s.gl_rt('rt_rm'); s.gl_rt('hp'); s.gl_rt('rt_fr'); s.e(f'store i1 false, ptr {op}'); s.e(f'store i64 0, ptr {mk}')
         r = (m, mk, h[1], op, None); s.regs.append(r); h[2] = r; A, B = s.lab(), s.lab(); u = s.op(f'sub i64 {s.op("load i64, ptr @hp")}, {s.op("load i64, ptr @rt_rm")}')
         s.br(s.op(f'icmp uge i64 {u}, {s.op("load i64, ptr @rt_fr")}'), A, B); s.lbl(A); s.doenter(r); s.jmp(B); s.lbl(B)
     def around(s, r): return [q for q in s.regs[:s.regs.index(r)] if q[3]] if r in s.regs else []

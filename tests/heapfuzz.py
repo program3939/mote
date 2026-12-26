@@ -53,7 +53,7 @@ class G:
         if t == 'r':
             a, b, c = s.ex('i', d-1), s.ex('s', d-1), s.ex('li', d-1); n = (v, v) if v and s.r.random() < .5 else ('nil', 'None'); return f'R({a[0]},{b[0]},{c[0]},{n[0]})', f'R({a[1]},{b[1]},{c[1]},{n[1]})'
     def stmt(s, d):
-        r = s.r; c = r.randrange(17); T = ['i', 's', 'li', 'ls', 'lli', 'lls', 'r', 'lr', 'v', 'lv']
+        r = s.r; c = r.randrange(19); T = ['i', 's', 'li', 'ls', 'lli', 'lls', 'r', 'lr', 'v', 'lv']
         if c < 4: t = r.choice(T); e = s.ex(t); v = s.new(t); s.out(f'{v}={e[0]}', f'{v}={e[1]}'); s.sc[-1][v] = t; return
         if c == 4:
             t = r.choice(T); v = s.pick(t)
@@ -79,6 +79,14 @@ class G:
         elif c == 12:
             v = s.pick('ls') or s.pick('li')
             if v: s.out(f'if len {v}>1: _=pop {v}', f'if len({v})>1: {v}.pop()')
+        elif c in (17, 18):                                             # large containers that grow, die and leave their buffers to others
+            t = r.choice(['r', 'ml', 'mi', 'll']); K = r.randrange(40, 900); i = s.new('p'); v = s.pick(t); a, b = s.ex('i', 0)
+            if t == 'll':
+                v, w = s.new('ls'), s.new('i'); s.out(f'{v}=[]\n{w}=0\nfor {i}<{K}:\n {v}.push("{{{i}*3}}x")\n {w}+=len {v}[-1]\n{v}={v}[-2:]', f'{v}=[]\n{w}=0\nfor {i} in range({K}):\n {v}.append(f"{{{i}*3}}x")\n {w}+=len({v}[-1])\n{v}={v}[-2:]'); s.sc[-1][v] = 'ls'; s.sc[-1][w] = 'i'
+            elif v and t == 'r': s.out(f'{v}.l=[]\nfor {i}<{K}: {v}.l.push({i}+{a})\n{v}.k=(sum {v}.l)%1009\n{v}.l={v}.l[-3:]', f'{v}.l=[]\nfor {i} in range({K}): {v}.l.append({i}+{b})\n{v}.k=sum({v}.l)%1009\n{v}.l={v}.l[-3:]')
+            elif v and t == 'ml': k = r.randrange(7); s.out(f'{v}[{k}]=[]\nfor {i}<{K}: {v}[{k}].push({i}*{a})\n{v}[{k}]=[(sum {v}[{k}])%1009,len {v}[{k}]]', f'{v}[{k}]=[]\nfor {i} in range({K}): {v}[{k}].append({i}*{b})\n{v}[{k}]=[sum({v}[{k}])%1009,len({v}[{k}])]')
+            elif v and t == 'mi':
+                w = s.new('i'); s.out(f'for {i}<{K}: {v}["{{{i}}}k"]+={i}\n{w}=(sum k,z in {v}: z*len k)%1009+len {v}\nfor {i}<{K}: del({v},"{{{i}}}k")', f'for {i} in range({K}): {v}[f"{{{i}}}k"]={v}.get(f"{{{i}}}k",0)+{i}\n{w}=sum(z*len(k) for k,z in {v}.items())%1009+len({v})\nfor {i} in range({K}): del {v}[f"{{{i}}}k"]'); s.sc[-1][w] = 'i'
         elif c == 13 and s.fn: 
             f, ps, t = r.choice(s.fn); a = [s.ex(x, 1) for x in ps]; v = s.new(t); s.out(f'{v}={f}({",".join(x[0] for x in a)})', f'{v}={f}({",".join(x[1] for x in a)})'); s.sc[-1][v] = t
         elif d > 0:
