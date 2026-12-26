@@ -11,14 +11,24 @@ Download `mote-2.1-windows.zip` below, unpack it and open a terminal in the fold
 .\mote run check.mo
 ```
 
-## Linux
+## Installation on Linux
 
-The download package for Linux is still the one of [version 2.0](https://github.com/program3939/mote/releases/tag/v2.0). The source code of 2.1 contains the fixes below for Linux as well. It was cross-compiled on Windows: 1647 of 1674 programs are identical byte by byte to those of 2.0, the others contain the fix for `put`. None of them has been run on Linux yet.
+Requires Linux on x86-64 as well as clang and lld in version 18. Python is no longer needed.
+
+```
+sudo apt install clang lld
+wget https://github.com/program3939/mote/releases/download/v2.1/mote-2.1-linux.tar.gz
+tar xzf mote-2.1-linux.tar.gz && cd mote-2.1
+./mote -e 'sum x<10: x*x'
+./mote run check.mo
+```
+
+Both packages passed the complete test suite, on Windows 11 and on Ubuntu 24.04. The test suite and the version of the compiler in Python are in the source code.
 
 ## New
 
 - Windows programs are ordinary `.exe` files that import nothing but `kernel32.dll`
-- `mote.exe` is a single program that compiles itself, the version in Python remains as the reference
+- `mote` is a single program on both systems that compiles itself, the version in Python remains as the reference
 - functions for driving other programs: `run env has drop warn exepath`
 - programs with many global variables compile much faster
 

@@ -1,27 +1,29 @@
-# Mote 2.1
+# Mote 2.1 for Linux
 
-Mote is a standalone, general-purpose programming language with three goals: few tokens, little hardware, high speed. The compiler produces standalone Linux and Windows programs without libc and without dependencies.
+Mote is a standalone, general-purpose programming language with three goals: few tokens, little hardware, high speed. The compiler is written in Mote itself and produces standalone Linux programs without libc and without dependencies.
 
 ## Requirements
 
-- Linux on x86-64 (for Windows there is a package of its own)
-- Python 3.12 or newer
+- Linux on an Intel or AMD processor (x86-64), for Windows there is a package of its own
 - clang and lld in version 18
+
+Python is not needed. clang and lld are only needed for compiling, not for running the finished programs.
 
 On Ubuntu 24.04:
 
 ```
-sudo apt install clang lld python3
+sudo apt install clang lld
 ```
 
 ## Getting started
 
 ```
-tar xzf mote-2.1.tar.gz
+tar xzf mote-2.1-linux.tar.gz
 cd mote-2.1
 ./mote -e 'sum x<10: x*x'                             run a one-liner
-./mote run tests/prog/csv.mo < tests/prog/csv.in      compile and run
+./mote run examples/life.mo                           compile and run
 ./mote build examples/life.mo -o life && ./life       create a standalone program
+./mote run check.mo                                   check the installation, half a minute
 ```
 
 | Option | Effect |
@@ -38,14 +40,16 @@ If a program is meant for other machines, use `--cpu x86-64-v3` or `--cpu x86-64
 
 | Path | Contents |
 |---|---|
-| `mote` | command line of the compiler |
+| `mote` | the compiler |
+| `rt.c` `lib/` | runtime and modules `big`, `json`, `md5`, both have to stay next to `mote` |
 | `docs/GUIDE.md` | introduction to the language with verified examples |
 | `docs/ARCHITECTURE.md` | compiler, memory management, optimisations |
 | `SPEC.md` | complete language description on one page |
-| `examples/` | 30 everyday programs |
-| `self/` | the compiler written in Mote, `./mote build self/mote.mo` |
-| `lib/` | modules `big`, `json` and `md5` |
-| `tests/` | test programs, `python3 tests/docs.py` checks the installation |
+| `examples/` | 30 everyday programs with their expected output |
+| `check.mo` | compiles all examples and compares their output |
+| `self/` | source code of the compiler in Mote |
+
+The compiler builds itself: `./mote build self/mote.mo -o new`. The test suite is in the [repository](https://github.com/program3939/mote).
 
 ## Limits
 

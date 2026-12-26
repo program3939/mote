@@ -92,16 +92,16 @@ Mote needs 64-bit Windows 10 or 11 and LLVM 18, nothing else. No Python, no Visu
 
 ### Linux
 
-Mote needs Linux on x86-64, Python 3.12 or newer as well as clang and lld in version 18. On Ubuntu 24.04:
+Mote needs Linux on x86-64 as well as clang and lld in version 18, no Python. On Ubuntu 24.04:
 
 ```
-sudo apt install clang lld python3
-wget https://github.com/program3939/mote/releases/download/v2.0/mote-2.0.tar.gz
-tar xzf mote-2.0.tar.gz
-cd mote-2.0
+sudo apt install clang lld
+wget https://github.com/program3939/mote/releases/download/v2.1/mote-2.1-linux.tar.gz
+tar xzf mote-2.1-linux.tar.gz
+cd mote-2.1
 ```
 
-This [download package](https://github.com/program3939/mote/releases/tag/v2.0) contains version 2.0 of the compiler with modules, guide, examples and tests. The changes of version 2.1 have been compiled for Linux, but not run there yet. To get them, and the measurements as well, clone the repository:
+The download packages for both systems contain the compiler, modules, guide and examples. To get the tests and measurements as well, clone the repository. The scripts and the compiler version in Python need Python 3.12 or newer:
 
 ```
 git clone https://github.com/program3939/mote.git
@@ -111,8 +111,8 @@ Trying it out:
 
 ```
 ./mote -e 'sum x<10: x*x'                                run a one-liner
-./mote run tests/prog/csv.mo < tests/prog/csv.in         compile and run
-./mote build tests/prog/sha256.mo -o sha && ./sha        create a standalone program
+./mote run examples/life.mo                               compile and run
+./mote build examples/life.mo -o life && ./life          create a standalone program
 ```
 
 | Option | Effect |
